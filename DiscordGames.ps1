@@ -740,53 +740,63 @@ function Write-MenuCreditLine {
 
   $consoleW = Get-ConsoleContentWidth
   $inner = Get-MenuBannerInnerWidth
+  $sep = '  ·  '  # mid-dot sits at banner center when left/right halves are balanced
 
   if ($Which -eq '1') {
     # Names → GitHub profiles (Ctrl+click in Windows Terminal)
-    $dy = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI'
-    $ez = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE'
-    $coreRich = "By $dy  ·  Thanks $ez"
-    $corePlain = 'By DysektAI  ·  Thanks ErrorCZE'
+    $leftRich = 'By ' + (Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI')
+    $rightRich = 'Thanks ' + (Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE')
+    $leftPlain = 'By DysektAI'
+    $rightPlain = 'Thanks ErrorCZE'
   } else {
     # Sites under the names only (no repeated github.com URLs)
-    $s1 = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
-    $s2 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'TarkovBot.eu' -PreferUrlWhenPlain
-    $coreRich = "$s1  ·  $s2"
-    $corePlain = 'DysektAI.com  ·  TarkovBot.eu'
+    $leftRich = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
+    $rightRich = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'TarkovBot.eu' -PreferUrlWhenPlain
+    $leftPlain = 'DysektAI.com'
+    $rightPlain = 'TarkovBot.eu'
   }
 
-  # Center credit text inside the fixed 40-col banner, then left-align that frame at col 0
-  # (same as the ===== bars) so the brand block is one clean stack, not console-centered.
-  $visCore = Get-VisibleConsoleTextLength $coreRich
-  if ($visCore -gt $inner) {
-    $text = if ($corePlain.Length -gt $inner) { $corePlain.Substring(0, $inner) } else { $corePlain }
-    $innerPadLeft = 0
-    $innerPadRight = [Math]::Max(0, $inner - $text.Length)
-    $outText = $text
-    $useRich = $false
-  } else {
-    $innerPadLeft = [int][Math]::Floor(($inner - $visCore) / 2)
-    $innerPadRight = $inner - $visCore - $innerPadLeft
-    if ($innerPadLeft -lt 0) { $innerPadLeft = 0 }
-    if ($innerPadRight -lt 0) { $innerPadRight = 0 }
-    $outText = $coreRich
-    $useRich = $true
-    $text = $corePlain
+  # Balance outer padding so the separator is exactly in the middle of the 40-col frame.
+  # Unequal name lengths (By DysektAI vs Thanks ErrorCZE) used to shift the "·".
+  $sepLen = $sep.Length
+  $leftVis = Get-VisibleConsoleTextLength $leftRich
+  $rightVis = Get-VisibleConsoleTextLength $rightRich
+  $contentVis = $leftVis + $sepLen + $rightVis
+
+  if ($contentVis -gt $inner) {
+    $plain = "$leftPlain$sep$rightPlain"
+    $text = if ($plain.Length -gt $inner) { $plain.Substring(0, $inner) } else { $plain }
+    $trail = [Math]::Max(0, $consoleW - $text.Length)
+    try {
+      [Console]::SetCursorPosition(0, $Y)
+      [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
+      [Console]::BackgroundColor = [ConsoleColor]::Black
+      [Console]::Write($text + (' ' * $trail))
+      [Console]::ResetColor()
+    } catch {
+      Write-Host $plain -ForegroundColor DarkCyan
+    }
+    return
   }
 
+  $outer = $inner - $contentVis
+  $padLeft = [int][Math]::Floor($outer / 2)
+  $padRight = $outer - $padLeft
+  if ($padLeft -lt 0) { $padLeft = 0 }
+  if ($padRight -lt 0) { $padRight = 0 }
   $trail = [Math]::Max(0, $consoleW - $inner)
+
   try {
     [Console]::SetCursorPosition(0, $Y)
     [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
     [Console]::BackgroundColor = [ConsoleColor]::Black
-    if ($useRich) {
-      [Console]::Write((' ' * $innerPadLeft) + $outText + (' ' * $innerPadRight) + (' ' * $trail))
-    } else {
-      [Console]::Write($outText + (' ' * $innerPadRight) + (' ' * $trail))
-    }
+    [Console]::Write(
+      (' ' * $padLeft) + $leftRich + $sep + $rightRich + (' ' * $padRight) + (' ' * $trail)
+    )
     [Console]::ResetColor()
   } catch {
-    Write-Host (Format-CenteredPlainText -Text $corePlain -Width $inner) -ForegroundColor DarkCyan
+    $plain = "$leftPlain$sep$rightPlain"
+    Write-Host (Format-CenteredPlainText -Text $plain -Width $inner) -ForegroundColor DarkCyan
   }
 }
 
