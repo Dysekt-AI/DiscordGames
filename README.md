@@ -282,18 +282,13 @@ This tool does **not** auto-complete video/mobile quests or send fake heartbeats
 | **`Launch.cmd`** | **Primary / shipped.** Double-click on any Windows PC. No `.ps1` association required. |
 | **`Launch.lnk`** | Created on first run; prefers `pwsh` on this PC. Optional convenience. |
 
-You do **not** need `.ps1` double-click to work to use Discord Games.
+Ignore how Windows opens `.ps1` files — always use **`Launch.cmd`** (or `Launch.lnk` after first run).
 
-### Optional: open all `.ps1` files with PowerShell 7
+Install PowerShell 7 if you want the preferred engine:
 
-Only if you also want *any* `.ps1` (outside this tool) to run under `pwsh`:
-
-1. Install PowerShell 7 if needed: `winget install Microsoft.PowerShell`
-2. Right-click any `.ps1` → **Open with** → **Choose another app**
-3. **More apps** → **Look for another app on this PC**
-4. Go to `C:\Program Files\PowerShell\7` → select **`pwsh.exe`** → **Always**
-
-Discord Games still prefers **`Launch.cmd`** (or `Launch.lnk`) and does not depend on this.
+```powershell
+winget install Microsoft.PowerShell
+```
 
 ---
 
@@ -322,7 +317,7 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 | Video pauses on alt-tab | Discord behavior; keep player visible |
 | Mobile-only quest | Use mobile Discord |
 | Shortcut opens old path | Use **`Launch.cmd`**, or run once so `Launch.lnk` rewrites for this folder |
-| Double-clicking `.ps1` opens Notepad / wrong app | Use **`Launch.cmd`** (no association needed). Optional `.ps1` → `pwsh` setup is in PowerShell version |
+| Double-clicking `.ps1` opens Notepad / wrong app | Expected — use **`Launch.cmd`** instead |
 | “Scripts disabled” / ExecutionPolicy error | Use **`Launch.cmd`** (passes `-ExecutionPolicy Bypass`) |
 | Stale files under `Games\` | Full timed runs auto-delete them; safe to delete the folder manually anytime |
 
