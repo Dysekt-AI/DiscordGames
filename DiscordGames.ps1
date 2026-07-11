@@ -1300,11 +1300,22 @@ function Test-UserBackedOut {
   #>
   param($Value)
   if ($null -eq $Value) { return $true }
-  try {
-    return [bool]($Value.PSObject.Properties.Match('__DiscordGamesBack').Count -gt 0)
-  } catch {
-    return $false
+  # Same instance as Read-UserText cancel sentinel
+  if ($null -ne $script:UserBackToken -and [object]::ReferenceEquals($Value, $script:UserBackToken)) {
+    return $true
   }
+  try {
+    if ($Value -is [pscustomobject] -or $Value -is [System.Management.Automation.PSObject]) {
+      if ($null -ne $Value.PSObject.Properties['__DiscordGamesBack']) { return $true }
+      if (@($Value.PSObject.Properties.Name) -contains '__DiscordGamesBack') { return $true }
+    }
+  } catch {}
+  # Last resort: never treat the token's string form as a search query
+  try {
+    $s = [string]$Value
+    if ($s -match '__DiscordGamesBack') { return $true }
+  } catch {}
+  return $false
 }
 
 function Get-BackHint {
@@ -2844,13 +2855,21 @@ function Invoke-GameActivityFlow {
     }
     while ($true) {
       $GameQuery = Read-UserText -Prompt $hint -AllowBack:$allowBack
-      if ($allowBack -and (Test-UserBackedOut $GameQuery)) {
+      # Always honor cancel token (do not search for its string form)
+      if (Test-UserBackedOut $GameQuery) {
         return
       }
-      if (-not [string]::IsNullOrWhiteSpace([string]$GameQuery)) { break }
+      $GameQuery = [string]$GameQuery
+      if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
       Write-Warn2 'Enter a search term, or press B / Esc to go back.'
     }
   }
+
+  # Guard: never resolve a cancel/back token as a game name
+  if (Test-UserBackedOut $GameQuery) {
+    return
+  }
+  $GameQuery = [string]$GameQuery
 
   if (-not $SearchOnly) {
     Write-Host '  Resolving game...' -ForegroundColor DarkGray
