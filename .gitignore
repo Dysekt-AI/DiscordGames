@@ -9,6 +9,10 @@ Games/
 # Legacy shortcuts from older installs (Launch.cmd is the launcher now)
 *.lnk
 
+# Local release packages (upload via GitHub Releases, don't commit)
+DiscordGames-*.zip
+*.zip
+
 # OS junk
 Thumbs.db
 Desktop.ini
