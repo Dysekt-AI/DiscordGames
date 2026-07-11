@@ -3468,52 +3468,101 @@ function Show-QuestsHelp {
 }
 
 function Show-Credits {
-  Clear-UiScreen
-  $w = Get-ConsoleContentWidth
-  $banner = @(Get-MenuTitleBannerLines)
-  $y = 0
-  try { $y = [Console]::CursorTop } catch { $y = 0 }
-  foreach ($line in $banner) {
-    if ($line -eq '@@CREDIT1@@') {
-      Write-MenuCreditLine -Y $y -Which '1'
-    } elseif ($line -eq '@@CREDIT2@@') {
-      Write-MenuCreditLine -Y $y -Which '2'
-    } else {
-      try {
-        [Console]::SetCursorPosition(0, $y)
-        [Console]::ForegroundColor = [ConsoleColor]::Magenta
-        [Console]::BackgroundColor = [ConsoleColor]::Black
-        $pad = if ($line.Length -lt $w) { $line + (' ' * ($w - $line.Length)) } else { $line }
-        [Console]::Write($pad)
-        [Console]::ResetColor()
-      } catch {
-        Write-Host $line -ForegroundColor Magenta
-      }
+  <#
+    Clean credits sub-menu: brand banner + short note + arrow-key link picker.
+    Same navigation pattern as the main menu (↑/↓, Enter, B / Esc).
+  #>
+  $links = @(
+    [pscustomobject]@{
+      Key   = '1'
+      Label = 'DysektAI  —  GitHub'
+      Color = 'Green'
+      Url   = 'https://github.com/DysektAI'
     }
-    $y++
-    try { [Console]::SetCursorPosition(0, $y) } catch {}
-  }
-  Write-Host ''
-  Write-Host ''
-  Write-Host '  Built by DysektAI' -ForegroundColor Green
-  Write-Host '    GitHub:  https://github.com/DysektAI' -ForegroundColor DarkGray
-  Write-Host '    Site:    https://DysektAI.com/' -ForegroundColor Cyan
-  Write-Host ''
-  Write-Host '  Special thanks to Err0rCZE' -ForegroundColor Yellow
-  Write-Host '  for sharing info and details that made this approach possible.' -ForegroundColor Gray
-  Write-Host '    GitHub:  https://github.com/ErrorCZE' -ForegroundColor DarkGray
-  Write-Host '    Site:    https://tarkovbot.eu/' -ForegroundColor Cyan
-  Write-Host ''
-  Write-Host '  On the main menu: names → GitHub, sites → websites (Ctrl+click).' -ForegroundColor DarkGray
-  Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
-  Write-Host ''
+    [pscustomobject]@{
+      Key   = '2'
+      Label = 'DysektAI  —  Website'
+      Color = 'Cyan'
+      Url   = 'https://DysektAI.com/'
+    }
+    [pscustomobject]@{
+      Key   = '3'
+      Label = 'Err0rCZE  —  GitHub'
+      Color = 'Yellow'
+      Url   = 'https://github.com/ErrorCZE'
+    }
+    [pscustomobject]@{
+      Key   = '4'
+      Label = 'Err0rCZE  —  TarkovBot.eu'
+      Color = 'Yellow'
+      Url   = 'https://tarkovbot.eu/'
+    }
+  )
 
-  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] Err0rCZE GitHub  [3] DysektAI.com  [4] TarkovBot.eu  [Enter] back'
-  switch -Regex ($open) {
-    '^1$' { Start-Process 'https://github.com/DysektAI' }
-    '^2$' { Start-Process 'https://github.com/ErrorCZE' }
-    '^3$' { Start-Process 'https://DysektAI.com/' }
-    '^4$' { Start-Process 'https://tarkovbot.eu/' }
+  $selected = 0
+  while ($true) {
+    $titleScript = {
+      $banner = @(Get-MenuTitleBannerLines)
+      @(
+        $banner[0]
+        $banner[1]
+        $banner[2]
+        $banner[3]
+        $banner[4]
+        ''
+        '  Credits'
+        ''
+        '  Built by DysektAI'
+        '  Special thanks to Err0rCZE for sharing the details that made this possible.'
+        '  Offline PLAY-quest helper — no Discord token stored.'
+        ''
+        '  Open a link'
+        ''
+      ) -join [Environment]::NewLine
+    }
+
+    $options = @(
+      foreach ($i in 0..($links.Count - 1)) {
+        $L = $links[$i]
+        [pscustomobject]@{
+          Key     = $L.Key
+          Label   = $L.Label
+          Color   = $L.Color
+          Enabled = $true
+          Value   = [string]$i
+        }
+      }
+      [pscustomobject]@{
+        Key     = '0'
+        Label   = 'Back to main menu'
+        Color   = 'DarkGray'
+        Enabled = $true
+        Value   = 'back'
+      }
+    )
+
+    $choice = Select-FromMenuOptions -Options $options -TitleScript $titleScript `
+      -Footer 'Up/Down or W/S  |  Enter open  |  B / Esc back' `
+      -SelectedIndex $selected -AllowBack
+
+    if ($null -eq $choice -or $choice -eq 'back') {
+      return
+    }
+
+    $idx = 0
+    if (-not [int]::TryParse([string]$choice, [ref]$idx)) { continue }
+    if ($idx -lt 0 -or $idx -ge $links.Count) { continue }
+    $selected = $idx
+
+    $url = [string]$links[$idx].Url
+    try {
+      Start-Process $url
+      Write-Host ''
+      Write-Ok ("Opened  {0}" -f $url)
+    } catch {
+      Write-Err2 "Could not open link: $_"
+    }
+    Start-Sleep -Milliseconds 700
   }
 }
 
@@ -3668,8 +3717,8 @@ function Invoke-InteractiveMenu {
         Start-Process explorer.exe $scriptBase
       }
       '^8$' {
+        # Sub-menu returns itself when user chooses Back / Esc
         Show-Credits
-        Wait-ForUserContinue
       }
       '^0$' {
         Write-Ok 'Bye.'
