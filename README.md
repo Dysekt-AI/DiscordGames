@@ -65,7 +65,7 @@ That’s the whole loop: **export → [1] → wait → claim**.
 | **[8]** | Credits / thanks |
 | **[0]** | Exit |
 
-**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · B / Esc back · number shortcuts
+**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **B / Esc** always go back · number shortcuts
 
 ---
 

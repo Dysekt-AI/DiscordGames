@@ -286,15 +286,16 @@ function Read-DurationInteractive {
 
   if ($NoDurationPrompt) { return 0 }
 
+  $back = Get-BackHint -Short
   $prompt = if ($DefaultHint) {
-    if ($AllowBack) { "Duration [Enter = $DefaultHint, B = back]" } else { "Duration [Enter = $DefaultHint]" }
+    if ($AllowBack) { "Duration [Enter = $DefaultHint, $back = back]" } else { "Duration [Enter = $DefaultHint]" }
   } else {
-    if ($AllowBack) { 'Duration [Enter = none, B = back]' } else { 'Duration [Enter = none]' }
+    if ($AllowBack) { "Duration [Enter = none, $back = back]" } else { 'Duration [Enter = none]' }
   }
 
   while ($true) {
-    $raw = Read-Host $prompt
-    if ($AllowBack -and (Test-IsBackInput $raw)) { return $null }
+    $raw = Read-UserText -Prompt $prompt -AllowBack:$AllowBack
+    if ($AllowBack -and $null -eq $raw) { return $null }
     if ([string]::IsNullOrWhiteSpace($raw)) {
       if ($DefaultHint) {
         try { return (ConvertTo-DurationSeconds $DefaultHint) } catch { return 0 }
@@ -304,7 +305,7 @@ function Read-DurationInteractive {
     try {
       return (ConvertTo-DurationSeconds $raw)
     } catch {
-      Write-Warn2 "Try 15m, 15:30, 1h30m, or 0 for no limit."
+      Write-Warn2 "Try 15m, 15:30, 1h30m, or 0 for no limit. $($back) returns."
     }
   }
 }
@@ -930,7 +931,7 @@ function Select-FromMenuOptions {
     [scriptblock]$OptionsScript = $null,
     [string]$Title = '',
     [scriptblock]$TitleScript = $null,
-    [string]$Footer = 'Up/Down or W/S  |  Enter select  |  B/Esc back',
+    [string]$Footer = 'Up/Down or W/S  |  Enter select  |  B / Esc back',
     [int]$SelectedIndex = 0,
     [switch]$AllowBack,
     [int]$RefreshMs = 0
@@ -969,10 +970,11 @@ function Select-FromMenuOptions {
       if ($o.Enabled -eq $false) { $color = 'DarkGray' }
       Write-Host ("  {0} {1}" -f $prefix, $o.Label) -ForegroundColor $color
     }
-    if ($AllowBack) { Write-Host '  [B] Back' -ForegroundColor DarkGray }
+    if ($AllowBack) { Write-Host ('  [{0}] Back' -f (Get-BackHint)) -ForegroundColor DarkGray }
     Write-Host ''
     while ($true) {
-      $choice = Read-Host 'Choose'
+      $choice = Read-UserText -Prompt 'Choose' -AllowBack:$AllowBack
+      if ($AllowBack -and $null -eq $choice) { return $null }
       if ($AllowBack -and (Test-IsBackInput $choice -or $choice -eq '0')) { return $null }
       foreach ($o in $opts) {
         if ($o.Enabled -eq $false) { continue }
@@ -1269,7 +1271,7 @@ function Select-FromList {
   }
 
   $footer = if ($AllowBack) {
-    'Up/Down or W/S  |  Enter select  |  B/Esc back  |  number still works'
+    'Up/Down or W/S  |  Enter select  |  B / Esc back  |  number still works'
   } else {
     'Up/Down or W/S  |  Enter select  |  number still works'
   }
@@ -1278,9 +1280,96 @@ function Select-FromList {
 }
 
 function Test-IsBackInput {
+  <#
+    Canonical "go back" for typed text. Used by free-text prompts after Read-UserText.
+    Esc is handled as a key (see Read-UserText); here we match B / back / cancel aliases.
+  #>
   param([string]$Text)
   if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
-  return ($Text -match '^[bBqQ]$' -or $Text -match '^(back|cancel|menu)$')
+  $t = $Text.Trim()
+  return ($t -match '^[bBqQ]$' -or $t -match '^(?i)(back|cancel|menu|esc|escape)$')
+}
+
+function Get-BackHint {
+  param([switch]$Short)
+  if ($Short) { return 'B/Esc' }
+  return 'B / Esc'
+}
+
+function Read-UserText {
+  <#
+    Free-text input with consistent back keys:
+      Esc, B alone (Enter), "back"/"cancel"/"menu"/"esc"
+    Returns:
+      $null          - user backed out (when -AllowBack)
+      [string]       - line (may be empty if user pressed Enter with no text)
+    Escape cancels immediately without needing Enter.
+  #>
+  param(
+    [Parameter(Mandatory)][string]$Prompt,
+    [switch]$AllowBack
+  )
+
+  $backHint = Get-BackHint
+  $displayPrompt = if ($AllowBack -and $Prompt -notmatch '(?i)(B\s*/\s*Esc|B/Esc|\bEsc\b)') {
+    # Ensure prompts mention both keys when back is available
+    if ($Prompt -match '(?i),\s*B\s*=\s*back') {
+      $Prompt -replace '(?i),\s*B\s*=\s*back', ", $backHint = back"
+    } elseif ($Prompt -match '(?i)or B to go back') {
+      $Prompt -replace '(?i)or B to go back', "or $backHint to go back"
+    } elseif ($Prompt -match '(?i)B to go back') {
+      $Prompt -replace '(?i)B to go back', "$backHint to go back"
+    } else {
+      $Prompt
+    }
+  } else {
+    $Prompt
+  }
+
+  Write-Host -NoNewline "$displayPrompt : "
+
+  $buffer = New-Object System.Text.StringBuilder
+  try {
+    while ($true) {
+      $key = [Console]::ReadKey($true)
+
+      if ($key.Key -eq 'Escape') {
+        if ($AllowBack) {
+          Write-Host ''
+          return $null
+        }
+        continue
+      }
+
+      if ($key.Key -eq 'Enter') {
+        Write-Host ''
+        $text = $buffer.ToString()
+        if ($AllowBack -and (Test-IsBackInput $text)) { return $null }
+        return $text
+      }
+
+      if ($key.Key -eq 'Backspace') {
+        if ($buffer.Length -gt 0) {
+          [void]$buffer.Remove($buffer.Length - 1, 1)
+          # erase last char on screen
+          Write-Host -NoNewline "`b `b"
+        }
+        continue
+      }
+
+      $ch = $key.KeyChar
+      if ($null -eq $ch -or [int][char]$ch -eq 0) { continue }
+      if ([char]::IsControl($ch)) { continue }
+
+      [void]$buffer.Append($ch)
+      Write-Host -NoNewline $ch
+    }
+  } catch {
+    # Fallback if console key APIs fail
+    $raw = Read-Host $displayPrompt
+    if ($AllowBack -and (Test-IsBackInput $raw)) { return $null }
+    return $raw
+  }
 }
 
 function Get-LocalCompletedStore {
@@ -2697,16 +2786,16 @@ function Invoke-GameActivityFlow {
         Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
       }
       $hint = if ($allowBack) {
-        'Search for a game (name/exe), or B to go back'
+        'Search for a game (name/exe), or B / Esc to go back'
       } else {
         'Search for a game (name or exe fragment)'
       }
-      $GameQuery = Read-Host $hint
-      if ($allowBack -and (Test-IsBackInput $GameQuery)) {
+      $GameQuery = Read-UserText -Prompt $hint -AllowBack:$allowBack
+      if ($allowBack -and $null -eq $GameQuery) {
         return
       }
       if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
-      Write-Warn2 'Enter a search term, or B to go back.'
+      Write-Warn2 'Enter a search term, or press B / Esc to go back.'
     }
   }
 
@@ -2909,10 +2998,10 @@ function Select-QuestQueueSubset {
 
   Write-Host ''
   Write-Info 'Enter quest numbers to queue (comma-separated), e.g. 1,3 or 1-3'
-  Write-Host '  all / *  = every remaining play quest' -ForegroundColor DarkGray
-  Write-Host '  B        = back' -ForegroundColor DarkGray
-  $raw = Read-Host 'Queue'
-  if (Test-IsBackInput $raw -or $raw -eq '0') { return $null }
+  Write-Host '  all / *     = every remaining play quest' -ForegroundColor DarkGray
+  Write-Host ('  {0}      = back' -f (Get-BackHint)) -ForegroundColor DarkGray
+  $raw = Read-UserText -Prompt 'Queue' -AllowBack
+  if ($null -eq $raw -or (Test-IsBackInput $raw) -or $raw -eq '0') { return $null }
   if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
 
   if ($raw -match '^(all|\*)$') {
@@ -3060,7 +3149,7 @@ function Invoke-QuestPlayQueue {
 function Select-PlayableQuestsMulti {
   <#
     Multi-select quest list.
-    Space = toggle, A = all, N = none, Enter = continue with selection, B/Esc = cancel.
+    Space = toggle, A = all, N = none, Enter = continue with selection, B / Esc = cancel.
     Returns selected quest objects, or $null if cancelled. Empty array means no selection + cancel.
   #>
   param(
@@ -3123,7 +3212,7 @@ function Select-PlayableQuestsMulti {
       }
 
       Write-MultiLine -Y $y -Text '' ; $y++
-      Write-MultiLine -Y $y -Text 'Space toggle  |  A all  |  N none  |  Enter continue  |  B/Esc back' -Fg DarkGray
+      Write-MultiLine -Y $y -Text 'Space toggle  |  A all  |  N none  |  Enter continue  |  B / Esc back' -Fg DarkGray
 
       $key = [Console]::ReadKey($true)
       switch ($key.Key) {
@@ -3247,7 +3336,7 @@ function Invoke-QuestPlayPicker {
   )
 
   $action = Select-FromMenuOptions -Options $actionOptions -Title $actionTitle `
-    -Footer 'Up/Down or W/S  |  Enter select  |  B/Esc back' -AllowBack
+    -Footer 'Up/Down or W/S  |  Enter select  |  B / Esc back' -AllowBack
 
   if ($null -eq $action -or $action -eq 'back') {
     # Return to selection rather than main menu — re-enter picker
@@ -3263,8 +3352,8 @@ function Invoke-QuestPlayPicker {
     Write-Host ''
     Show-PlayableQuestSummary -Quests $selected
     Write-Host ''
-    $confirm = Read-Host 'Confirm? [y/N]'
-    if ($confirm -notmatch '^[yY]') {
+    $confirm = Read-UserText -Prompt "Confirm? [y/N, $(Get-BackHint -Short) = cancel]" -AllowBack
+    if ($null -eq $confirm -or (Test-IsBackInput $confirm) -or $confirm -notmatch '^[yY]') {
       Write-Info 'Cancelled — nothing was hidden.'
       return
     }
@@ -3297,8 +3386,8 @@ function Invoke-QuestPlayPicker {
     Write-Host ("  Game  : {0}" -f $chosen.App)
     Write-Host ("  Time  : {0}  (+random buffer already applied)" -f $durText)
     Write-Host ''
-    $override = Read-Host "Duration [Enter = $durText, B = back]"
-    if (Test-IsBackInput $override) {
+    $override = Read-UserText -Prompt "Duration [Enter = $durText, $(Get-BackHint -Short) = back]" -AllowBack
+    if ($null -eq $override) {
       return
     }
     if (-not [string]::IsNullOrWhiteSpace($override)) {
@@ -3317,8 +3406,8 @@ function Invoke-QuestPlayPicker {
   Write-Host ''
   Show-PlayableQuestSummary -Quests $selected
   Write-Host ''
-  $confirm = Read-Host 'Start this queue? [Y/n]'
-  if ($confirm -match '^[nN]') {
+  $confirm = Read-UserText -Prompt "Start this queue? [Y/n, $(Get-BackHint -Short) = cancel]" -AllowBack
+  if ($null -eq $confirm -or (Test-IsBackInput $confirm) -or $confirm -match '^[nN]') {
     Write-Info 'Cancelled.'
     return
   }
