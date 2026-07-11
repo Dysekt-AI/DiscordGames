@@ -2804,17 +2804,21 @@ function Invoke-GameActivityFlow {
 
   # Free activity / search: just ask for a game name (quest starts live under menu [1])
   if ($SearchOnly -or [string]::IsNullOrWhiteSpace($GameQuery)) {
-    while ($true) {
+    Write-Host ''
+    if ($FromMenu -and -not $SearchOnly) {
+      Write-Info 'Free game activity (any detectable game — not tied to a quest).'
+      Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
       Write-Host ''
-      if ($FromMenu -and -not $SearchOnly) {
-        Write-Info 'Free game activity (any detectable game — not tied to a quest).'
-        Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
-      }
-      $hint = if ($allowBack) {
-        'Search for a game (name/exe), or B / Esc to go back'
-      } else {
-        'Search for a game (name or exe fragment)'
-      }
+    } elseif ($FromMenu -and $SearchOnly) {
+      Write-Info 'Search detectable games (no launch).'
+      Write-Host ''
+    }
+    $hint = if ($allowBack) {
+      'Search for a game (name/exe), or B / Esc to go back'
+    } else {
+      'Search for a game (name or exe fragment)'
+    }
+    while ($true) {
       $GameQuery = Read-UserText -Prompt $hint -AllowBack:$allowBack
       if ($allowBack -and $null -eq $GameQuery) {
         return
