@@ -681,6 +681,42 @@ function Get-VisibleConsoleTextLength {
   return $plain.Length
 }
 
+function Get-ConsoleContentWidth {
+  try { return [Math]::Max(40, [Console]::WindowWidth - 1) } catch { return 80 }
+}
+
+function Format-CenteredPlainText {
+  param(
+    [Parameter(Mandatory)][string]$Text,
+    [int]$Width = 0
+  )
+  if ($Width -le 0) { $Width = Get-ConsoleContentWidth }
+  $t = [string]$Text
+  if ($t.Length -ge $Width) {
+    if ($t.Length -gt $Width) { return $t.Substring(0, $Width) }
+    return $t
+  }
+  $padLeft = [int][Math]::Floor(($Width - $t.Length) / 2)
+  return ((' ' * $padLeft) + $t)
+}
+
+function Get-MenuTitleBannerLines {
+  <#
+    Centered brand block for the main menu header.
+    Credit rows use markers so the painter can emit OSC-8 hyperlinks.
+  #>
+  $w = Get-ConsoleContentWidth
+  $barLen = [Math]::Min($w, [Math]::Max(36, [Math]::Min(52, $w - 4)))
+  $bar = '=' * $barLen
+  return @(
+    (Format-CenteredPlainText -Text $bar -Width $w),
+    (Format-CenteredPlainText -Text 'Discord Games' -Width $w),
+    '@@CREDIT1@@',
+    '@@CREDIT2@@',
+    (Format-CenteredPlainText -Text $bar -Width $w)
+  )
+}
+
 function Get-MenuCreditLines {
   <#
     Two header rows under "Discord Games": authors + clickable links.
@@ -698,27 +734,25 @@ function Write-MenuCreditLine {
     [Parameter(Mandatory)][ValidateSet('1', '2')][string]$Which
   )
 
-  $width = 80
-  try { $width = [Math]::Max(40, [Console]::WindowWidth - 1) } catch {}
+  $width = Get-ConsoleContentWidth
 
   if ($Which -eq '1') {
     # Names → GitHub profiles (Ctrl+click in Windows Terminal)
     $dy = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI'
     $ez = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE'
-    $rich = "  By $dy  ·  Thanks $ez"
-    $plain = '  By DysektAI  ·  Thanks ErrorCZE'
+    $coreRich = "By $dy  ·  Thanks $ez"
+    $corePlain = 'By DysektAI  ·  Thanks ErrorCZE'
   } else {
     # Sites under the names only (no repeated github.com URLs)
     $s1 = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
     $s2 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'tarkovbot.eu' -PreferUrlWhenPlain
-    $rich = "  $s1  ·  $s2"
-    $plain = '  DysektAI.com  ·  tarkovbot.eu'
+    $coreRich = "$s1  ·  $s2"
+    $corePlain = 'DysektAI.com  ·  tarkovbot.eu'
   }
 
-  $visLen = Get-VisibleConsoleTextLength $rich
-  if ($visLen -gt $width) {
-    # Prefer plain truncation if somehow too wide
-    $text = if ($plain.Length -gt $width) { $plain.Substring(0, $width) } else { $plain }
+  $visCore = Get-VisibleConsoleTextLength $coreRich
+  if ($visCore -gt $width) {
+    $text = if ($corePlain.Length -gt $width) { $corePlain.Substring(0, $width) } else { $corePlain }
     $padN = $width - $text.Length
     if ($padN -lt 0) { $padN = 0 }
     try {
@@ -728,21 +762,24 @@ function Write-MenuCreditLine {
       [Console]::Write($text + (' ' * $padN))
       [Console]::ResetColor()
     } catch {
-      Write-Host $plain -ForegroundColor DarkCyan
+      Write-Host $corePlain -ForegroundColor DarkCyan
     }
     return
   }
 
-  $padN = $width - $visLen
-  if ($padN -lt 0) { $padN = 0 }
+  $padLeft = [int][Math]::Floor(($width - $visCore) / 2)
+  $padRight = $width - $visCore - $padLeft
+  if ($padLeft -lt 0) { $padLeft = 0 }
+  if ($padRight -lt 0) { $padRight = 0 }
+
   try {
     [Console]::SetCursorPosition(0, $Y)
     [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
     [Console]::BackgroundColor = [ConsoleColor]::Black
-    [Console]::Write($rich + (' ' * $padN))
+    [Console]::Write((' ' * $padLeft) + $coreRich + (' ' * $padRight))
     [Console]::ResetColor()
   } catch {
-    Write-Host $plain -ForegroundColor DarkCyan
+    Write-Host (Format-CenteredPlainText -Text $corePlain -Width $width) -ForegroundColor DarkCyan
   }
 }
 
@@ -3312,13 +3349,31 @@ function Show-QuestsHelp {
 
 function Show-Credits {
   Clear-UiScreen
-  Write-Host '========================================' -ForegroundColor Magenta
-  Write-Host '         Discord Games' -ForegroundColor Magenta
-  Write-MenuCreditLine -Y ([Console]::CursorTop) -Which '1'
-  try { [Console]::WriteLine() } catch { Write-Host '' }
-  Write-MenuCreditLine -Y ([Console]::CursorTop) -Which '2'
-  try { [Console]::WriteLine() } catch { Write-Host '' }
-  Write-Host '========================================' -ForegroundColor Magenta
+  $w = Get-ConsoleContentWidth
+  $banner = @(Get-MenuTitleBannerLines)
+  $y = 0
+  try { $y = [Console]::CursorTop } catch { $y = 0 }
+  foreach ($line in $banner) {
+    if ($line -eq '@@CREDIT1@@') {
+      Write-MenuCreditLine -Y $y -Which '1'
+    } elseif ($line -eq '@@CREDIT2@@') {
+      Write-MenuCreditLine -Y $y -Which '2'
+    } else {
+      try {
+        [Console]::SetCursorPosition(0, $y)
+        [Console]::ForegroundColor = [ConsoleColor]::Magenta
+        [Console]::BackgroundColor = [ConsoleColor]::Black
+        $pad = if ($line.Length -lt $w) { $line + (' ' * ($w - $line.Length)) } else { $line }
+        [Console]::Write($pad)
+        [Console]::ResetColor()
+      } catch {
+        Write-Host $line -ForegroundColor Magenta
+      }
+    }
+    $y++
+    try { [Console]::SetCursorPosition(0, $y) } catch {}
+  }
+  Write-Host ''
   Write-Host ''
   Write-Host '  Built by DysektAI' -ForegroundColor Green
   Write-Host '    GitHub:  https://github.com/DysektAI' -ForegroundColor DarkGray
@@ -3368,14 +3423,14 @@ function Invoke-InteractiveMenu {
       $questMain = "  Quests: $questLeaf  ($questNote)"
       $questPath = "  Path:   $QuestsFile"
 
-      # Credits sit directly under the title (@@CREDIT* paint as hyperlinks).
-      $creditRows = @(Get-MenuCreditLines)
+      # Centered brand block; credit markers paint as Ctrl+click hyperlinks.
+      $banner = @(Get-MenuTitleBannerLines)
       @(
-        '========================================',
-        '         Discord Games',
-        $creditRows[0],
-        $creditRows[1],
-        '========================================',
+        $banner[0],
+        $banner[1],
+        $banner[2],
+        $banner[3],
+        $banner[4],
         '',
         "  Status: $statusLine",
         $questMain,
