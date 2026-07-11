@@ -1298,12 +1298,12 @@ function Get-BackHint {
 
 function Wait-ForUserContinue {
   <#
-    Hold multi-line notices on screen until the user presses Enter.
-    Avoids flash-past messages that return to the live menu too quickly.
-    Esc / B also dismiss (same as continue — this is not a cancel prompt).
+    Hold multi-line notices on screen until the user presses any key
+    (Enter, Space, Esc, letters, etc.). Avoids flash-past messages that
+    return to the live menu too quickly.
   #>
   param(
-    [string]$Prompt = 'Press Enter to return to menu'
+    [string]$Prompt = 'Press any key to return to menu...'
   )
 
   Write-Host ''
@@ -1311,21 +1311,13 @@ function Wait-ForUserContinue {
     while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
   } catch {}
 
-  Write-Host -NoNewline "$Prompt "
+  Write-Host -NoNewline $Prompt
   try {
-    while ($true) {
-      $key = [Console]::ReadKey($true)
-      if ($key.Key -eq 'Enter' -or $key.Key -eq 'Escape') {
-        Write-Host ''
-        return
-      }
-      if ($key.KeyChar -eq 'b' -or $key.KeyChar -eq 'B') {
-        Write-Host ''
-        return
-      }
-    }
+    [void][Console]::ReadKey($true)
+    Write-Host ''
   } catch {
-    Read-Host $Prompt | Out-Null
+    # Fallback when console APIs unavailable
+    Read-Host 'Press Enter to continue' | Out-Null
   }
 }
 
@@ -3633,7 +3625,7 @@ function Invoke-InteractiveMenu {
         try { Invoke-QuestPlayPicker -Path $QuestsFile } catch {
           if ("$_" -notmatch 'Cancelled by user') {
             Write-Err2 $_
-            Read-Host 'Press Enter to return to menu' | Out-Null
+            Wait-ForUserContinue
           }
         }
       }
@@ -3642,7 +3634,7 @@ function Invoke-InteractiveMenu {
           $script:PlayQuests = $false
           Show-QuestList -Path $QuestsFile | Out-Null
         } catch { Write-Err2 $_ }
-        Read-Host 'Press Enter to return to menu' | Out-Null
+        Wait-ForUserContinue
       }
       '^3$' {
         if (-not (Test-ActivityRunning)) {
@@ -3650,7 +3642,7 @@ function Invoke-InteractiveMenu {
           Wait-ForUserContinue
         } else {
           try { Stop-ActivityProcesses } catch { Write-Err2 $_ }
-          Wait-ForUserContinue -Prompt 'Press Enter to return to menu'
+          Wait-ForUserContinue
         }
       }
       '^4$' {
@@ -3658,7 +3650,7 @@ function Invoke-InteractiveMenu {
         try { Invoke-GameActivityFlow -FromMenu } catch {
           if ("$_" -notmatch 'Cancelled by user') {
             Write-Err2 $_
-            Read-Host 'Press Enter to return to menu' | Out-Null
+            Wait-ForUserContinue
           }
         }
       }
@@ -3666,18 +3658,18 @@ function Invoke-InteractiveMenu {
         try { Invoke-GameActivityFlow -SearchOnly -FromMenu } catch {
           if ("$_" -notmatch 'Cancelled by user') { Write-Err2 $_ }
         }
-        Read-Host 'Press Enter to return to menu' | Out-Null
+        Wait-ForUserContinue
       }
       '^6$' {
         Show-QuestsHelp
-        Read-Host 'Press Enter to return to menu' | Out-Null
+        Wait-ForUserContinue
       }
       '^7$' {
         Start-Process explorer.exe $scriptBase
       }
       '^8$' {
         Show-Credits
-        Read-Host 'Press Enter to return to menu' | Out-Null
+        Wait-ForUserContinue
       }
       '^0$' {
         Write-Ok 'Bye.'
