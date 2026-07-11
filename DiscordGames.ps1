@@ -1296,6 +1296,39 @@ function Get-BackHint {
   return 'B / Esc'
 }
 
+function Wait-ForUserContinue {
+  <#
+    Hold multi-line notices on screen until the user presses Enter.
+    Avoids flash-past messages that return to the live menu too quickly.
+    Esc / B also dismiss (same as continue — this is not a cancel prompt).
+  #>
+  param(
+    [string]$Prompt = 'Press Enter to return to menu'
+  )
+
+  Write-Host ''
+  try {
+    while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+  } catch {}
+
+  Write-Host -NoNewline "$Prompt "
+  try {
+    while ($true) {
+      $key = [Console]::ReadKey($true)
+      if ($key.Key -eq 'Enter' -or $key.Key -eq 'Escape') {
+        Write-Host ''
+        return
+      }
+      if ($key.KeyChar -eq 'b' -or $key.KeyChar -eq 'B') {
+        Write-Host ''
+        return
+      }
+    }
+  } catch {
+    Read-Host $Prompt | Out-Null
+  }
+}
+
 function Read-UserText {
   <#
     Free-text input with consistent back keys:
@@ -2766,7 +2799,7 @@ function Invoke-GameActivityFlow {
   # Search-only never launches — allow while an activity is running.
   # Launch paths must not start a second activity on top of a live one.
   if (-not $SearchOnly -and (Write-ActivityBusyMessage)) {
-    if ($FromMenu) { Start-Sleep -Milliseconds 1400 }
+    if ($FromMenu) { Wait-ForUserContinue }
     return
   }
 
@@ -2809,6 +2842,7 @@ function Invoke-GameActivityFlow {
   if ($matches.Count -eq 0) {
     Write-Err2 "No Windows-detectable games matched '$GameQuery'."
     Write-Info 'Tip: try a shorter fragment, e.g. "delta", "valorant", "overwatch".'
+    if ($FromMenu) { Wait-ForUserContinue }
     return
   }
 
@@ -2849,7 +2883,7 @@ function Invoke-GameActivityFlow {
   $executables = @(Get-Win32Executables $selectedApp)
   if ($executables.Count -eq 0) {
     Write-Err2 "Selected game has no win32 executables: $($selectedApp.name)"
-    Start-Sleep -Milliseconds 900
+    if ($FromMenu) { Wait-ForUserContinue }
     return
   }
 
@@ -2882,7 +2916,7 @@ function Invoke-GameActivityFlow {
 
   # Re-check right before launch (user may have been in menus for a while).
   if (Write-ActivityBusyMessage) {
-    if ($FromMenu) { Start-Sleep -Milliseconds 1400 }
+    if ($FromMenu) { Wait-ForUserContinue }
     return
   }
 
@@ -3049,7 +3083,7 @@ function Invoke-QuestPlayQueue {
   # Queue starts a sequence of activities; refuse if something is already live.
   if (Write-ActivityBusyMessage) {
     Write-Info 'Finish or stop the current activity before starting a quest queue.'
-    Start-Sleep -Milliseconds 1400
+    Wait-ForUserContinue
     return
   }
 
@@ -3267,11 +3301,12 @@ function Invoke-QuestPlayPicker {
 
   $playable = @(Get-PlayableQuestRows -Path $Path)
   if ($playable.Count -eq 0) {
+    Write-Host ''
     Write-Warn2 'No enrolled PLAY_ON_DESKTOP quests ready to start.'
     Write-Info 'Only quests you have accepted in Discord (ENROLLED) can be started here.'
     Write-Info 'Available but not accepted → accept in Discord Quests, then re-export (menu [6]).'
     Write-Info 'Use menu [2] to browse all desktop quests, or [4] for free activity.'
-    Start-Sleep -Milliseconds 1600
+    Wait-ForUserContinue
     return
   }
 
@@ -3370,7 +3405,7 @@ function Invoke-QuestPlayPicker {
   # action == start
   if (Write-ActivityBusyMessage) {
     Write-Info 'Finish or stop the current activity before starting a quest.'
-    Start-Sleep -Milliseconds 1400
+    Wait-ForUserContinue
     return
   }
 
@@ -3612,10 +3647,11 @@ function Invoke-InteractiveMenu {
       '^3$' {
         if (-not (Test-ActivityRunning)) {
           Write-Warn2 'No active activity running — nothing to stop.'
+          Wait-ForUserContinue
         } else {
           try { Stop-ActivityProcesses } catch { Write-Err2 $_ }
+          Wait-ForUserContinue -Prompt 'Press Enter to return to menu'
         }
-        Start-Sleep -Milliseconds 800
       }
       '^4$' {
         # Interactive flow — always returns to the live menu with no second Enter
