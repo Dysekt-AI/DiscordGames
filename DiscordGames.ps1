@@ -702,17 +702,17 @@ function Write-MenuCreditLine {
   try { $width = [Math]::Max(40, [Console]::WindowWidth - 1) } catch {}
 
   if ($Which -eq '1') {
+    # Names → GitHub profiles (Ctrl+click in Windows Terminal)
     $dy = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI'
     $ez = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE'
     $rich = "  By $dy  ·  Thanks $ez"
     $plain = '  By DysektAI  ·  Thanks ErrorCZE'
   } else {
-    # Prefer full https URLs so non-OSC hosts still get auto-detect / Ctrl+click
-    $u1 = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'https://github.com/DysektAI' -PreferUrlWhenPlain
-    $u2 = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'https://github.com/ErrorCZE' -PreferUrlWhenPlain
-    $u3 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'https://tarkovbot.eu/' -PreferUrlWhenPlain
-    $rich = "  $u1  ·  $u2  ·  $u3"
-    $plain = '  https://github.com/DysektAI  ·  https://github.com/ErrorCZE  ·  https://tarkovbot.eu/'
+    # Sites under the names only (no repeated github.com URLs)
+    $s1 = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
+    $s2 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'tarkovbot.eu' -PreferUrlWhenPlain
+    $rich = "  $s1  ·  $s2"
+    $plain = '  DysektAI.com  ·  tarkovbot.eu'
   }
 
   $visLen = Get-VisibleConsoleTextLength $rich
@@ -3321,24 +3321,24 @@ function Show-Credits {
   Write-Host '========================================' -ForegroundColor Magenta
   Write-Host ''
   Write-Host '  Built by DysektAI' -ForegroundColor Green
-  Write-Host '    https://github.com/DysektAI' -ForegroundColor Cyan
-  Write-Host '    https://DysektAI.com/' -ForegroundColor Cyan
+  Write-Host '    GitHub:  https://github.com/DysektAI' -ForegroundColor DarkGray
+  Write-Host '    Site:    https://DysektAI.com/' -ForegroundColor Cyan
   Write-Host ''
   Write-Host '  Special thanks to ErrorCZE' -ForegroundColor Yellow
   Write-Host '  for sharing info and details that made this approach possible.' -ForegroundColor Gray
-  Write-Host '    https://github.com/ErrorCZE' -ForegroundColor Cyan
-  Write-Host '    https://tarkovbot.eu/' -ForegroundColor Cyan
+  Write-Host '    GitHub:  https://github.com/ErrorCZE' -ForegroundColor DarkGray
+  Write-Host '    Site:    https://tarkovbot.eu/' -ForegroundColor Cyan
   Write-Host ''
-  Write-Host '  Ctrl+click links above in Windows Terminal (or pick a number).' -ForegroundColor DarkGray
+  Write-Host '  On the main menu: names → GitHub, sites → websites (Ctrl+click).' -ForegroundColor DarkGray
   Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
   Write-Host ''
 
-  $open = Read-Host 'Open a link? [1] DysektAI  [2] ErrorCZE  [3] TarkovBot  [4] DysektAI.com  [Enter] back'
+  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] ErrorCZE GitHub  [3] DysektAI.com  [4] tarkovbot.eu  [Enter] back'
   switch -Regex ($open) {
     '^1$' { Start-Process 'https://github.com/DysektAI' }
     '^2$' { Start-Process 'https://github.com/ErrorCZE' }
-    '^3$' { Start-Process 'https://tarkovbot.eu/' }
-    '^4$' { Start-Process 'https://DysektAI.com/' }
+    '^3$' { Start-Process 'https://DysektAI.com/' }
+    '^4$' { Start-Process 'https://tarkovbot.eu/' }
   }
 }
 
