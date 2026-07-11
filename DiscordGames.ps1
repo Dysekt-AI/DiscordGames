@@ -685,12 +685,17 @@ function Get-ConsoleContentWidth {
   try { return [Math]::Max(40, [Console]::WindowWidth - 1) } catch { return 80 }
 }
 
+function Get-MenuBannerInnerWidth {
+  # Fixed brand column — title + credits center inside this, not the full console.
+  return 40
+}
+
 function Format-CenteredPlainText {
   param(
     [Parameter(Mandatory)][string]$Text,
     [int]$Width = 0
   )
-  if ($Width -le 0) { $Width = Get-ConsoleContentWidth }
+  if ($Width -le 0) { $Width = Get-MenuBannerInnerWidth }
   $t = [string]$Text
   if ($t.Length -ge $Width) {
     if ($t.Length -gt $Width) { return $t.Substring(0, $Width) }
@@ -702,18 +707,17 @@ function Format-CenteredPlainText {
 
 function Get-MenuTitleBannerLines {
   <#
-    Centered brand block for the main menu header.
-    Credit rows use markers so the painter can emit OSC-8 hyperlinks.
+    Brand block: bars stay full-width of the 40-col frame; only "Discord Games"
+    and the credit lines are centered inside that frame (not the whole console).
   #>
-  $w = Get-ConsoleContentWidth
-  $barLen = [Math]::Min($w, [Math]::Max(36, [Math]::Min(52, $w - 4)))
-  $bar = '=' * $barLen
+  $inner = Get-MenuBannerInnerWidth
+  $bar = '=' * $inner
   return @(
-    (Format-CenteredPlainText -Text $bar -Width $w),
-    (Format-CenteredPlainText -Text 'Discord Games' -Width $w),
+    $bar,
+    (Format-CenteredPlainText -Text 'Discord Games' -Width $inner),
     '@@CREDIT1@@',
     '@@CREDIT2@@',
-    (Format-CenteredPlainText -Text $bar -Width $w)
+    $bar
   )
 }
 
@@ -734,7 +738,8 @@ function Write-MenuCreditLine {
     [Parameter(Mandatory)][ValidateSet('1', '2')][string]$Which
   )
 
-  $width = Get-ConsoleContentWidth
+  $consoleW = Get-ConsoleContentWidth
+  $inner = Get-MenuBannerInnerWidth
 
   if ($Which -eq '1') {
     # Names → GitHub profiles (Ctrl+click in Windows Terminal)
@@ -750,36 +755,38 @@ function Write-MenuCreditLine {
     $corePlain = 'DysektAI.com  ·  TarkovBot.eu'
   }
 
+  # Center credit text inside the fixed 40-col banner, then left-align that frame at col 0
+  # (same as the ===== bars) so the brand block is one clean stack, not console-centered.
   $visCore = Get-VisibleConsoleTextLength $coreRich
-  if ($visCore -gt $width) {
-    $text = if ($corePlain.Length -gt $width) { $corePlain.Substring(0, $width) } else { $corePlain }
-    $padN = $width - $text.Length
-    if ($padN -lt 0) { $padN = 0 }
-    try {
-      [Console]::SetCursorPosition(0, $Y)
-      [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
-      [Console]::BackgroundColor = [ConsoleColor]::Black
-      [Console]::Write($text + (' ' * $padN))
-      [Console]::ResetColor()
-    } catch {
-      Write-Host $corePlain -ForegroundColor DarkCyan
-    }
-    return
+  if ($visCore -gt $inner) {
+    $text = if ($corePlain.Length -gt $inner) { $corePlain.Substring(0, $inner) } else { $corePlain }
+    $innerPadLeft = 0
+    $innerPadRight = [Math]::Max(0, $inner - $text.Length)
+    $outText = $text
+    $useRich = $false
+  } else {
+    $innerPadLeft = [int][Math]::Floor(($inner - $visCore) / 2)
+    $innerPadRight = $inner - $visCore - $innerPadLeft
+    if ($innerPadLeft -lt 0) { $innerPadLeft = 0 }
+    if ($innerPadRight -lt 0) { $innerPadRight = 0 }
+    $outText = $coreRich
+    $useRich = $true
+    $text = $corePlain
   }
 
-  $padLeft = [int][Math]::Floor(($width - $visCore) / 2)
-  $padRight = $width - $visCore - $padLeft
-  if ($padLeft -lt 0) { $padLeft = 0 }
-  if ($padRight -lt 0) { $padRight = 0 }
-
+  $trail = [Math]::Max(0, $consoleW - $inner)
   try {
     [Console]::SetCursorPosition(0, $Y)
     [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
     [Console]::BackgroundColor = [ConsoleColor]::Black
-    [Console]::Write((' ' * $padLeft) + $coreRich + (' ' * $padRight))
+    if ($useRich) {
+      [Console]::Write((' ' * $innerPadLeft) + $outText + (' ' * $innerPadRight) + (' ' * $trail))
+    } else {
+      [Console]::Write($outText + (' ' * $innerPadRight) + (' ' * $trail))
+    }
     [Console]::ResetColor()
   } catch {
-    Write-Host (Format-CenteredPlainText -Text $corePlain -Width $width) -ForegroundColor DarkCyan
+    Write-Host (Format-CenteredPlainText -Text $corePlain -Width $inner) -ForegroundColor DarkCyan
   }
 }
 
