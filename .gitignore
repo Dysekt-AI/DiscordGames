@@ -1,0 +1,15 @@
+# User export — account-linked quest progress. Never share.
+Your_Quests.json
+quests.json
+
+# Tool-generated runtime state (rebuilt on use)
+data/
+Games/
+
+# Machine-local shortcuts (rewritten on first run for this PC / folder)
+*.lnk
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
