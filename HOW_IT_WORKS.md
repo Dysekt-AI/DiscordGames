@@ -8,7 +8,7 @@ Day-to-day usage stays in **[README.md](README.md)**.
 | | |
 |--|--|
 | **Author** | [DysektAI](https://github.com/DysektAI) · [DysektAI.com](https://DysektAI.com/) |
-| **Thanks** | [ErrorCZE](https://github.com/ErrorCZE) · [TarkovBot.eu](https://tarkovbot.eu/) — shared the info and details that made this approach possible |
+| **Thanks** | [Err0rCZE](https://github.com/ErrorCZE) · [TarkovBot.eu](https://tarkovbot.eu/) — shared the info and details that made this approach possible |
 
 Also available in-app under menu **[8] Credits / thanks**.
 

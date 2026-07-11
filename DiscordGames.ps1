@@ -37,7 +37,7 @@
 
   Credits:
     Built by DysektAI  — https://github.com/DysektAI  · https://DysektAI.com/
-    Thanks to ErrorCZE — https://github.com/ErrorCZE · https://tarkovbot.eu/
+    Thanks to Err0rCZE — https://github.com/ErrorCZE · https://tarkovbot.eu/
     for sharing the details that made this approach possible.
 #>
 
@@ -741,7 +741,7 @@ function Write-MenuCreditLine {
   $consoleW = Get-ConsoleContentWidth
   $inner = Get-MenuBannerInnerWidth
   # Fixed-width fields on each side of "  ·  " so the mid-dot is always banner-center
-  # even when "By DysektAI" and "Thanks ErrorCZE" have different lengths.
+  # even when "By DysektAI" and "Thanks Err0rCZE" have different lengths.
   $sep = '  ·  '
   $sepLen = $sep.Length
   $leftField = [int][Math]::Floor(($inner - $sepLen) / 2)
@@ -750,9 +750,9 @@ function Write-MenuCreditLine {
   if ($Which -eq '1') {
     # Names → GitHub profiles (Ctrl+click in Windows Terminal)
     $leftRich = 'By ' + (Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI')
-    $rightRich = 'Thanks ' + (Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE')
+    $rightRich = 'Thanks ' + (Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'Err0rCZE')
     $leftPlain = 'By DysektAI'
-    $rightPlain = 'Thanks ErrorCZE'
+    $rightPlain = 'Thanks Err0rCZE'
   } else {
     # Sites under the names only (no repeated github.com URLs)
     $leftRich = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
@@ -3383,7 +3383,7 @@ function Show-Credits {
   Write-Host '    GitHub:  https://github.com/DysektAI' -ForegroundColor DarkGray
   Write-Host '    Site:    https://DysektAI.com/' -ForegroundColor Cyan
   Write-Host ''
-  Write-Host '  Special thanks to ErrorCZE' -ForegroundColor Yellow
+  Write-Host '  Special thanks to Err0rCZE' -ForegroundColor Yellow
   Write-Host '  for sharing info and details that made this approach possible.' -ForegroundColor Gray
   Write-Host '    GitHub:  https://github.com/ErrorCZE' -ForegroundColor DarkGray
   Write-Host '    Site:    https://tarkovbot.eu/' -ForegroundColor Cyan
@@ -3392,7 +3392,7 @@ function Show-Credits {
   Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
   Write-Host ''
 
-  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] ErrorCZE GitHub  [3] DysektAI.com  [4] TarkovBot.eu  [Enter] back'
+  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] Err0rCZE GitHub  [3] DysektAI.com  [4] TarkovBot.eu  [Enter] back'
   switch -Regex ($open) {
     '^1$' { Start-Process 'https://github.com/DysektAI' }
     '^2$' { Start-Process 'https://github.com/ErrorCZE' }
