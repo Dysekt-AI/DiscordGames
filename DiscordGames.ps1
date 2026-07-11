@@ -34,6 +34,11 @@
 .NOTES
   Activity Privacy must be on in Discord.
   Quests: export GET quests/@me from DevTools Network into Your_Quests.json (no token).
+
+  Credits:
+    Built by DysektAI  — https://github.com/DysektAI  · https://DysektAI.com/
+    Thanks to ErrorCZE — https://github.com/ErrorCZE · https://tarkovbot.eu/
+    for sharing the details that made this approach possible.
 #>
 
 [CmdletBinding()]
@@ -3183,6 +3188,31 @@ function Show-QuestsHelp {
   }
 }
 
+function Show-Credits {
+  Clear-UiScreen
+  Write-Host 'Credits' -ForegroundColor Magenta
+  Write-Host ''
+  Write-Host '  Discord Games' -ForegroundColor Cyan
+  Write-Host '  Built by DysektAI' -ForegroundColor Green
+  Write-Host '    https://github.com/DysektAI' -ForegroundColor DarkGray
+  Write-Host '    https://DysektAI.com/' -ForegroundColor DarkGray
+  Write-Host ''
+  Write-Host '  Special thanks to ErrorCZE' -ForegroundColor Yellow
+  Write-Host '  for sharing info and details that made this approach possible.' -ForegroundColor Gray
+  Write-Host '    https://github.com/ErrorCZE' -ForegroundColor DarkGray
+  Write-Host '    https://tarkovbot.eu/' -ForegroundColor DarkGray
+  Write-Host ''
+  Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
+  Write-Host ''
+
+  $open = Read-Host 'Open a link? [1] DysektAI  [2] ErrorCZE  [3] TarkovBot  [Enter] back'
+  switch -Regex ($open) {
+    '^1$' { Start-Process 'https://github.com/DysektAI' }
+    '^2$' { Start-Process 'https://github.com/ErrorCZE' }
+    '^3$' { Start-Process 'https://tarkovbot.eu/' }
+  }
+}
+
 function Invoke-InteractiveMenu {
   $selected = 0
 
@@ -3217,6 +3247,7 @@ function Invoke-InteractiveMenu {
         "  Status: $statusLine",
         $questMain,
         $questPath,
+        '  By DysektAI  ·  Thanks ErrorCZE (tarkovbot.eu)',
         ''
       ) -join [Environment]::NewLine
     }
@@ -3246,6 +3277,7 @@ function Invoke-InteractiveMenu {
         [pscustomobject]@{ Key = '5'; Label = 'Search games only (no launch)'; Color = 'DarkGray'; Enabled = $true; Value = '5' }
         [pscustomobject]@{ Key = '6'; Label = 'How to update Your_Quests.json'; Color = 'White'; Enabled = $true; Value = '6' }
         [pscustomobject]@{ Key = '7'; Label = 'Open tool folder'; Color = 'White'; Enabled = $true; Value = '7' }
+        [pscustomobject]@{ Key = '8'; Label = 'Credits / thanks'; Color = 'Magenta'; Enabled = $true; Value = '8' }
         [pscustomobject]@{ Key = '0'; Label = 'Exit'; Color = 'DarkGray'; Enabled = $true; Value = '0' }
       )
     }
@@ -3326,6 +3358,10 @@ function Invoke-InteractiveMenu {
       }
       '^7$' {
         Start-Process explorer.exe $scriptBase
+      }
+      '^8$' {
+        Show-Credits
+        Read-Host 'Press Enter to return to menu' | Out-Null
       }
       '^0$' {
         Write-Ok 'Bye.'

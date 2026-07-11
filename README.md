@@ -62,6 +62,7 @@ That’s the whole loop: **export → [1] → wait → claim**.
 | **[5]** | Search games only (no launch) |
 | **[6]** | How to update `Your_Quests.json` |
 | **[7]** | Open this folder |
+| **[8]** | Credits / thanks |
 | **[0]** | Exit |
 
 **Keys:** ↑/↓ or W/S · Enter · Space (checklist) · B / Esc back · number shortcuts
@@ -137,3 +138,11 @@ pwsh -File .\DiscordGames.ps1 -Stop
 ---
 
 More detail (activity detection, queues, file layout, CLI flags): **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**
+
+---
+
+## Credits
+
+**Built by [DysektAI](https://github.com/DysektAI)** · [DysektAI.com](https://DysektAI.com/)
+
+Special thanks to **[ErrorCZE](https://github.com/ErrorCZE)** ([tarkovbot.eu](https://tarkovbot.eu/)) for sharing the information and details that made this approach possible — and for helping DysektAI ship something this simple to use.

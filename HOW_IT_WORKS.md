@@ -3,6 +3,15 @@
 Deep reference for maintainers and curious users.  
 Day-to-day usage stays in **[README.md](README.md)**.
 
+## Credits
+
+| | |
+|--|--|
+| **Author** | [DysektAI](https://github.com/DysektAI) · [DysektAI.com](https://DysektAI.com/) |
+| **Thanks** | [ErrorCZE](https://github.com/ErrorCZE) · [tarkovbot.eu](https://tarkovbot.eu/) — shared the info and details that made this approach possible |
+
+Also available in-app under menu **[8] Credits / thanks**.
+
 ---
 
 ## Goals and non-goals
