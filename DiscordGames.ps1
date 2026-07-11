@@ -636,17 +636,31 @@ function Get-DetectableApps {
   if (-not $Quiet) {
     Write-Info 'Fetching Discord detectable applications...'
   }
-  $cacheDir = Join-Path $env:LOCALAPPDATA 'DiscordGames'
-  $cacheFile = Join-Path $cacheDir 'detectable.json'
+
+  # Project-local cache under data\ (gitignored) — keeps everything portable in this folder.
+  if (-not (Test-Path -LiteralPath $DataRoot)) {
+    New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+  }
+  $cacheFile = Join-Path $DataRoot 'detectable.json'
   $cacheTtlMinutes = 60
 
-  if (-not (Test-Path $cacheDir)) {
-    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-  }
+  # One-time cleanup: older builds wrote under %LOCALAPPDATA%\DiscordGames\
+  try {
+    if ($env:LOCALAPPDATA) {
+      $legacyDir = Join-Path $env:LOCALAPPDATA 'DiscordGames'
+      $legacyFile = Join-Path $legacyDir 'detectable.json'
+      if ((Test-Path -LiteralPath $legacyFile) -and -not (Test-Path -LiteralPath $cacheFile)) {
+        Copy-Item -LiteralPath $legacyFile -Destination $cacheFile -Force -ErrorAction SilentlyContinue
+      }
+      if (Test-Path -LiteralPath $legacyDir) {
+        Remove-Item -LiteralPath $legacyDir -Recurse -Force -ErrorAction SilentlyContinue
+      }
+    }
+  } catch {}
 
   $useCache = $false
-  if (Test-Path $cacheFile) {
-    $age = (Get-Date) - (Get-Item $cacheFile).LastWriteTime
+  if (Test-Path -LiteralPath $cacheFile) {
+    $age = (Get-Date) - (Get-Item -LiteralPath $cacheFile).LastWriteTime
     if ($age.TotalMinutes -lt $cacheTtlMinutes) {
       $useCache = $true
     }
@@ -654,23 +668,23 @@ function Get-DetectableApps {
 
   if ($useCache) {
     if (-not $Quiet) {
-      Write-Info "Using cached list ($cacheFile)"
+      Write-Info "Using cached list (data\detectable.json)"
     }
-    $raw = Get-Content -Raw -Path $cacheFile
+    $raw = Get-Content -Raw -LiteralPath $cacheFile
     return ($raw | ConvertFrom-Json)
   }
 
   try {
     $resp = Invoke-WebRequest -Uri 'https://discord.com/api/applications/detectable' -UseBasicParsing -TimeoutSec 60
     $raw = $resp.Content
-    Set-Content -Path $cacheFile -Value $raw -Encoding UTF8
+    Set-Content -LiteralPath $cacheFile -Value $raw -Encoding UTF8
     return ($raw | ConvertFrom-Json)
   } catch {
-    if (Test-Path $cacheFile) {
+    if (Test-Path -LiteralPath $cacheFile) {
       if (-not $Quiet) {
         Write-Warn2 "Network fetch failed; falling back to cache. $_"
       }
-      $raw = Get-Content -Raw -Path $cacheFile
+      $raw = Get-Content -Raw -LiteralPath $cacheFile
       return ($raw | ConvertFrom-Json)
     }
     throw

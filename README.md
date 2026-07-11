@@ -22,6 +22,10 @@ DiscordGames/                 # Repo ships:
 # Created on first run (gitignored — not in the repo):
   Your_Quests.json            # Placeholder → you paste Discord quests/@me here
   data/                       # Tool runtime state (safe to delete; rebuilt)
+    detectable.json           # Cached Discord detectable-apps list (~1h TTL)
+    quests.desktop.json       # Desktop quest index from your export
+    quests.completed.json     # Local "done" marks
+    .active.json / .timers / .hosts/
   Games/                      # Temporary activity stubs (auto-cleaned after full runs)
 ```
 
@@ -335,7 +339,7 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 
 - `Your_Quests.json` can include account-linked progress; don’t share casually.
 - No Discord user token required for quest browsing.
-- Detectable apps cache: `%LOCALAPPDATA%\DiscordGames\`.
+- Everything runtime stays under this folder (`data\`, `Games\`) — nothing written to `%LOCALAPPDATA%`.
 
 ---
 
