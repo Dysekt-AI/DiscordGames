@@ -589,6 +589,7 @@ function Format-MenuTextLines {
   <#
     Soft-wrap long header lines so Write-PadLine truncation doesn't chop mid-status.
     Keeps a 2-space indent on continuation rows to match the menu header style.
+    Skips wrapping for OSC-8 hyperlink marker lines (handled by Write-PadLine).
   #>
   param(
     [string[]]$Lines,
@@ -603,6 +604,11 @@ function Format-MenuTextLines {
   foreach ($line in @($Lines)) {
     if ($null -eq $line) { continue }
     $text = [string]$line
+    # Credit/hyperlink rows: paint as-is (visible width calculated separately)
+    if ($text.StartsWith('@@CREDIT1@@') -or $text.StartsWith('@@CREDIT2@@')) {
+      [void]$out.Add($text)
+      continue
+    }
     if ($text.Length -le $Width) {
       [void]$out.Add($text)
       continue
@@ -633,6 +639,111 @@ function Format-MenuTextLines {
     }
   }
   return @($out)
+}
+
+function Test-ConsoleHyperlinksSupported {
+  # Windows Terminal / VS Code / ConEmu — OSC 8 or auto URL detection
+  if ($env:WT_SESSION) { return $true }
+  if ($env:TERM_PROGRAM -match 'vscode|iTerm') { return $true }
+  if ($env:ConEmuANSI -eq 'ON') { return $true }
+  # PowerShell 7 hosts often still support plain URL auto-detect; OSC 8 may no-op harmlessly in some
+  try {
+    if ($PSVersionTable.PSVersion.Major -ge 7) { return $true }
+  } catch {}
+  return $false
+}
+
+function Format-ConsoleHyperlink {
+  <#
+    OSC 8 hyperlink: Ctrl+click in Windows Terminal / many modern hosts.
+    Falls back to a plain URL (still auto-linked in many consoles).
+  #>
+  param(
+    [Parameter(Mandatory)][string]$Url,
+    [Parameter(Mandatory)][string]$Label,
+    [switch]$PreferUrlWhenPlain
+  )
+  if (Test-ConsoleHyperlinksSupported) {
+    $esc = [char]27
+    # ESC ] 8 ; ; URL ESC \ label ESC ] 8 ; ; ESC \
+    return ('{0}]8;;{1}{0}\{2}{0}]8;;{0}\' -f $esc, $Url, $Label)
+  }
+  if ($PreferUrlWhenPlain) { return $Url }
+  return $Label
+}
+
+function Get-VisibleConsoleTextLength {
+  param([string]$Text)
+  if ([string]::IsNullOrEmpty($Text)) { return 0 }
+  $esc = [char]27
+  # Strip OSC 8 sequences for pad/width math
+  $plain = [regex]::Replace($Text, [regex]::Escape([string]$esc) + '\]8;;.*?' + [regex]::Escape([string]$esc) + '\\', '')
+  return $plain.Length
+}
+
+function Get-MenuCreditLines {
+  <#
+    Two header rows under "Discord Games": authors + clickable links.
+    Markers @@CREDIT1@@ / @@CREDIT2@@ tell the menu painter to render hyperlinks.
+  #>
+  return @(
+    '@@CREDIT1@@',
+    '@@CREDIT2@@'
+  )
+}
+
+function Write-MenuCreditLine {
+  param(
+    [Parameter(Mandatory)][int]$Y,
+    [Parameter(Mandatory)][ValidateSet('1', '2')][string]$Which
+  )
+
+  $width = 80
+  try { $width = [Math]::Max(40, [Console]::WindowWidth - 1) } catch {}
+
+  if ($Which -eq '1') {
+    $dy = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI'
+    $ez = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'ErrorCZE'
+    $rich = "  By $dy  ·  Thanks $ez"
+    $plain = '  By DysektAI  ·  Thanks ErrorCZE'
+  } else {
+    # Prefer full https URLs so non-OSC hosts still get auto-detect / Ctrl+click
+    $u1 = Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'https://github.com/DysektAI' -PreferUrlWhenPlain
+    $u2 = Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'https://github.com/ErrorCZE' -PreferUrlWhenPlain
+    $u3 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'https://tarkovbot.eu/' -PreferUrlWhenPlain
+    $rich = "  $u1  ·  $u2  ·  $u3"
+    $plain = '  https://github.com/DysektAI  ·  https://github.com/ErrorCZE  ·  https://tarkovbot.eu/'
+  }
+
+  $visLen = Get-VisibleConsoleTextLength $rich
+  if ($visLen -gt $width) {
+    # Prefer plain truncation if somehow too wide
+    $text = if ($plain.Length -gt $width) { $plain.Substring(0, $width) } else { $plain }
+    $padN = $width - $text.Length
+    if ($padN -lt 0) { $padN = 0 }
+    try {
+      [Console]::SetCursorPosition(0, $Y)
+      [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
+      [Console]::BackgroundColor = [ConsoleColor]::Black
+      [Console]::Write($text + (' ' * $padN))
+      [Console]::ResetColor()
+    } catch {
+      Write-Host $plain -ForegroundColor DarkCyan
+    }
+    return
+  }
+
+  $padN = $width - $visLen
+  if ($padN -lt 0) { $padN = 0 }
+  try {
+    [Console]::SetCursorPosition(0, $Y)
+    [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
+    [Console]::BackgroundColor = [ConsoleColor]::Black
+    [Console]::Write($rich + (' ' * $padN))
+    [Console]::ResetColor()
+  } catch {
+    Write-Host $plain -ForegroundColor DarkCyan
+  }
 }
 
 function Get-DetectableApps {
@@ -854,6 +965,15 @@ function Select-FromMenuOptions {
       [ConsoleColor]$Foreground = [ConsoleColor]::Gray,
       [ConsoleColor]$Background = [ConsoleColor]::Black
     )
+    # Special credit rows under the title (OSC-8 hyperlinks / plain URLs)
+    if ($Text -eq '@@CREDIT1@@') {
+      Write-MenuCreditLine -Y $Y -Which '1'
+      return
+    }
+    if ($Text -eq '@@CREDIT2@@') {
+      Write-MenuCreditLine -Y $Y -Which '2'
+      return
+    }
     try {
       $width = [Math]::Max(20, [Console]::WindowWidth - 1)
       if ($Text.Length -gt $width) { $Text = $Text.Substring(0, $width) }
@@ -932,12 +1052,14 @@ function Select-FromMenuOptions {
         $questLineYs = @()
         for ($ti = 0; $ti -lt $titleLines.Count; $ti++) {
           $lineText = $titleLines[$ti]
-          if ($ti -eq 0) {
+          if ($lineText -eq '@@CREDIT1@@' -or $lineText -eq '@@CREDIT2@@') {
+            Write-PadLine -X 0 -Y $y -Text $lineText -Foreground DarkCyan
+          } elseif ($ti -eq 0 -or $lineText -match '^=+$' -or $lineText -match 'Discord Games') {
             Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Magenta
           } elseif ($lineText -like '  Status:*') {
             $statusLineY = $y
             Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Green
-          } elseif ($lineText -like '  Quests:*' -or $lineText -like '    *') {
+          } elseif ($lineText -like '  Quests:*' -or $lineText -like '  Path:*' -or $lineText -like '    *') {
             # Quests header (+ soft-wrap continuation rows)
             $questLineYs += $y
             Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Gray
@@ -3190,26 +3312,33 @@ function Show-QuestsHelp {
 
 function Show-Credits {
   Clear-UiScreen
-  Write-Host 'Credits' -ForegroundColor Magenta
+  Write-Host '========================================' -ForegroundColor Magenta
+  Write-Host '         Discord Games' -ForegroundColor Magenta
+  Write-MenuCreditLine -Y ([Console]::CursorTop) -Which '1'
+  try { [Console]::WriteLine() } catch { Write-Host '' }
+  Write-MenuCreditLine -Y ([Console]::CursorTop) -Which '2'
+  try { [Console]::WriteLine() } catch { Write-Host '' }
+  Write-Host '========================================' -ForegroundColor Magenta
   Write-Host ''
-  Write-Host '  Discord Games' -ForegroundColor Cyan
   Write-Host '  Built by DysektAI' -ForegroundColor Green
-  Write-Host '    https://github.com/DysektAI' -ForegroundColor DarkGray
-  Write-Host '    https://DysektAI.com/' -ForegroundColor DarkGray
+  Write-Host '    https://github.com/DysektAI' -ForegroundColor Cyan
+  Write-Host '    https://DysektAI.com/' -ForegroundColor Cyan
   Write-Host ''
   Write-Host '  Special thanks to ErrorCZE' -ForegroundColor Yellow
   Write-Host '  for sharing info and details that made this approach possible.' -ForegroundColor Gray
-  Write-Host '    https://github.com/ErrorCZE' -ForegroundColor DarkGray
-  Write-Host '    https://tarkovbot.eu/' -ForegroundColor DarkGray
+  Write-Host '    https://github.com/ErrorCZE' -ForegroundColor Cyan
+  Write-Host '    https://tarkovbot.eu/' -ForegroundColor Cyan
   Write-Host ''
+  Write-Host '  Ctrl+click links above in Windows Terminal (or pick a number).' -ForegroundColor DarkGray
   Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
   Write-Host ''
 
-  $open = Read-Host 'Open a link? [1] DysektAI  [2] ErrorCZE  [3] TarkovBot  [Enter] back'
+  $open = Read-Host 'Open a link? [1] DysektAI  [2] ErrorCZE  [3] TarkovBot  [4] DysektAI.com  [Enter] back'
   switch -Regex ($open) {
     '^1$' { Start-Process 'https://github.com/DysektAI' }
     '^2$' { Start-Process 'https://github.com/ErrorCZE' }
     '^3$' { Start-Process 'https://tarkovbot.eu/' }
+    '^4$' { Start-Process 'https://DysektAI.com/' }
   }
 }
 
@@ -3239,15 +3368,18 @@ function Invoke-InteractiveMenu {
       $questMain = "  Quests: $questLeaf  ($questNote)"
       $questPath = "  Path:   $QuestsFile"
 
+      # Credits sit directly under the title (@@CREDIT* paint as hyperlinks).
+      $creditRows = @(Get-MenuCreditLines)
       @(
         '========================================',
         '         Discord Games',
+        $creditRows[0],
+        $creditRows[1],
         '========================================',
         '',
         "  Status: $statusLine",
         $questMain,
         $questPath,
-        '  By DysektAI  ·  Thanks ErrorCZE (tarkovbot.eu)',
         ''
       ) -join [Environment]::NewLine
     }
