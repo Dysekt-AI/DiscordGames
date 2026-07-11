@@ -145,4 +145,4 @@ More detail (activity detection, queues, file layout, CLI flags): **[HOW_IT_WORK
 
 **Built by [DysektAI](https://github.com/DysektAI)** · [DysektAI.com](https://DysektAI.com/)
 
-Special thanks to **[ErrorCZE](https://github.com/ErrorCZE)** ([tarkovbot.eu](https://tarkovbot.eu/)) for sharing the information and details that made this approach possible — and for helping DysektAI ship something this simple to use.
+Special thanks to **[ErrorCZE](https://github.com/ErrorCZE)** ([TarkovBot.eu](https://tarkovbot.eu/)) for sharing the information and details that made this approach possible — and for helping DysektAI ship something this simple to use.

@@ -745,9 +745,9 @@ function Write-MenuCreditLine {
   } else {
     # Sites under the names only (no repeated github.com URLs)
     $s1 = Format-ConsoleHyperlink -Url 'https://DysektAI.com/' -Label 'DysektAI.com' -PreferUrlWhenPlain
-    $s2 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'tarkovbot.eu' -PreferUrlWhenPlain
+    $s2 = Format-ConsoleHyperlink -Url 'https://tarkovbot.eu/' -Label 'TarkovBot.eu' -PreferUrlWhenPlain
     $coreRich = "$s1  ·  $s2"
-    $corePlain = 'DysektAI.com  ·  tarkovbot.eu'
+    $corePlain = 'DysektAI.com  ·  TarkovBot.eu'
   }
 
   $visCore = Get-VisibleConsoleTextLength $coreRich
@@ -3388,7 +3388,7 @@ function Show-Credits {
   Write-Host '  Offline PLAY-quest helper — no Discord token stored.' -ForegroundColor DarkGray
   Write-Host ''
 
-  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] ErrorCZE GitHub  [3] DysektAI.com  [4] tarkovbot.eu  [Enter] back'
+  $open = Read-Host 'Open a link? [1] DysektAI GitHub  [2] ErrorCZE GitHub  [3] DysektAI.com  [4] TarkovBot.eu  [Enter] back'
   switch -Regex ($open) {
     '^1$' { Start-Process 'https://github.com/DysektAI' }
     '^2$' { Start-Process 'https://github.com/ErrorCZE' }
