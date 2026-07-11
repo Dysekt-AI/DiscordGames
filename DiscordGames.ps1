@@ -2812,6 +2812,11 @@ function Wait-ActivityProcessExit {
 }
 
 function Invoke-GameActivityFlow {
+  <#
+    Returns a status string for menu orchestration:
+      'cancelled' — user backed out with B/Esc (no second "press any key")
+      'done'      — normal completion / results already shown
+  #>
   param(
     [string]$GameQuery,
     [string]$PreferredExe,
@@ -2827,7 +2832,7 @@ function Invoke-GameActivityFlow {
   # Launch paths must not start a second activity on top of a live one.
   if (-not $SearchOnly -and (Write-ActivityBusyMessage)) {
     if ($FromMenu) { Wait-ForUserContinue }
-    return
+    return 'done'
   }
 
   if (-not (Test-Path $GamesRoot)) {
@@ -2857,7 +2862,7 @@ function Invoke-GameActivityFlow {
       $GameQuery = Read-UserText -Prompt $hint -AllowBack:$allowBack
       # Always honor cancel token (do not search for its string form)
       if (Test-UserBackedOut $GameQuery) {
-        return
+        return 'cancelled'
       }
       $GameQuery = [string]$GameQuery
       if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
@@ -2867,7 +2872,7 @@ function Invoke-GameActivityFlow {
 
   # Guard: never resolve a cancel/back token as a game name
   if (Test-UserBackedOut $GameQuery) {
-    return
+    return 'cancelled'
   }
   $GameQuery = [string]$GameQuery
 
@@ -2882,7 +2887,7 @@ function Invoke-GameActivityFlow {
     Write-Err2 "No Windows-detectable games matched '$GameQuery'."
     Write-Info 'Tip: try a shorter fragment, e.g. "delta", "valorant", "overwatch".'
     if ($FromMenu) { Wait-ForUserContinue }
-    return
+    return 'done'
   }
 
   if ($SearchOnly) {
@@ -2900,7 +2905,7 @@ function Invoke-GameActivityFlow {
     if ($matches.Count -gt $MaxResults) {
       Write-Host ("  ... and {0} more" -f ($matches.Count - $MaxResults)) -ForegroundColor DarkGray
     }
-    return
+    return 'done'
   }
 
   # Exact name match wins; sole match auto-picks
@@ -2915,7 +2920,7 @@ function Invoke-GameActivityFlow {
       "{0}  ({1} exe)" -f $a.name, $exeCount
     }
     if ($null -eq $selectedApp) {
-      return
+      return 'cancelled'
     }
   }
 
@@ -2923,7 +2928,7 @@ function Invoke-GameActivityFlow {
   if ($executables.Count -eq 0) {
     Write-Err2 "Selected game has no win32 executables: $($selectedApp.name)"
     if ($FromMenu) { Wait-ForUserContinue }
-    return
+    return 'done'
   }
 
   $selectedExe = $null
@@ -2950,13 +2955,13 @@ function Invoke-GameActivityFlow {
   }
   $durationSeconds = Read-DurationInteractive -Existing $durationInput -DefaultHint $suggestedDuration -AllowBack:$allowBack
   if ($null -eq $durationSeconds) {
-    return
+    return 'cancelled'
   }
 
   # Re-check right before launch (user may have been in menus for a while).
   if (Write-ActivityBusyMessage) {
     if ($FromMenu) { Wait-ForUserContinue }
-    return
+    return 'done'
   }
 
   Clear-UiScreen
@@ -2975,7 +2980,7 @@ function Invoke-GameActivityFlow {
   if ($NoLaunch) {
     Write-Warn2 'Created only (-NoLaunch).'
     Write-Host "  $($activity.FullPath)"
-    return
+    return 'done'
   }
 
   if ([string]::IsNullOrWhiteSpace($QuestApp) -and $QuestId) {
@@ -3050,6 +3055,7 @@ function Invoke-GameActivityFlow {
     Start-Sleep -Milliseconds 500
   }
   Write-Host ''
+  return 'done'
 }
 
 function Show-PlayableQuestSummary {
@@ -3750,7 +3756,11 @@ function Invoke-InteractiveMenu {
       }
       '^4$' {
         # Interactive flow — always returns to the live menu with no second Enter
-        try { Invoke-GameActivityFlow -FromMenu } catch {
+        try {
+          $flowResult = Invoke-GameActivityFlow -FromMenu
+          # 'cancelled' already exited cleanly; other paths manage their own pauses
+          if ($flowResult -eq 'cancelled') { }
+        } catch {
           if ("$_" -notmatch 'Cancelled by user') {
             Write-Err2 $_
             Wait-ForUserContinue
@@ -3758,10 +3768,18 @@ function Invoke-InteractiveMenu {
         }
       }
       '^5$' {
-        try { Invoke-GameActivityFlow -SearchOnly -FromMenu } catch {
-          if ("$_" -notmatch 'Cancelled by user') { Write-Err2 $_ }
+        try {
+          $flowResult = Invoke-GameActivityFlow -SearchOnly -FromMenu
+          # Only pause after real search results / notices — not when user hit Esc/B
+          if ($flowResult -ne 'cancelled') {
+            Wait-ForUserContinue
+          }
+        } catch {
+          if ("$_" -notmatch 'Cancelled by user') {
+            Write-Err2 $_
+            Wait-ForUserContinue
+          }
         }
-        Wait-ForUserContinue
       }
       '^6$' {
         Show-QuestsHelp
