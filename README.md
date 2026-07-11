@@ -20,7 +20,6 @@ DiscordGames/                 # Repo ships:
   .gitignore                  #   keeps user data out of git
 
 # Created on first run (gitignored — not in the repo):
-  Launch.lnk                  # Optional nicer shortcut (uses pwsh when available)
   Your_Quests.json            # Placeholder → you paste Discord quests/@me here
   data/                       # Tool runtime state (safe to delete; rebuilt)
   Games/                      # Temporary activity stubs (auto-cleaned after full runs)
@@ -32,16 +31,15 @@ DiscordGames/                 # Repo ships:
 
 ### Open the menu
 
-1. **Double-click `Launch.cmd`** (always works — does not need `.ps1` associated with PowerShell)
-2. Or **double-click `Launch.lnk`** after the first run (nicer icon; rewritten for this PC)
-3. Or terminal:
+- **Double-click `Launch.cmd`**, or
+- Terminal:
 
 ```powershell
 cd path\to\DiscordGames
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 ```
 
-`Launch.cmd` finds PowerShell 7 (`pwsh`) when installed, otherwise Windows PowerShell 5.1, and runs the script with `-ExecutionPolicy Bypass`. You never have to set a default app for `.ps1` to use Discord Games.
+`Launch.cmd` finds PowerShell 7 (`pwsh`) when installed, otherwise Windows PowerShell 5.1, and runs the script with `-ExecutionPolicy Bypass`. You never need a `.ps1` file association.
 
 ### Discord setting required for activity
 
@@ -277,12 +275,7 @@ This tool does **not** auto-complete video/mobile quests or send fake heartbeats
 | **PowerShell 7** (`pwsh`) | Preferred if installed |
 | **Windows PowerShell 5.1** | Fallback |
 
-| Launcher | Role |
-|----------|------|
-| **`Launch.cmd`** | **Primary / shipped.** Double-click on any Windows PC. No `.ps1` association required. |
-| **`Launch.lnk`** | Created on first run; prefers `pwsh` on this PC. Optional convenience. |
-
-Ignore how Windows opens `.ps1` files — always use **`Launch.cmd`** (or `Launch.lnk` after first run).
+**Launcher:** double-click **`Launch.cmd`**. That is the only supported entry point (ignore how Windows opens `.ps1` files).
 
 Install PowerShell 7 if you want the preferred engine:
 
@@ -296,11 +289,10 @@ winget install Microsoft.PowerShell
 
 1. Clone or copy the repo.
 2. **Double-click `Launch.cmd`** — first start scaffolds the workspace:
-   - `Launch.lnk` — optional local shortcut for this PC
    - `Your_Quests.json` — empty `{ "quests": [] }` placeholder
    - `data\` / `Games\` — runtime folders
 3. Menu **[6]**: export Discord `quests/@me` → paste into `Your_Quests.json`.
-4. Keep using **`Launch.cmd`** (or `Launch.lnk` after it exists).
+4. Keep using **`Launch.cmd`**.
 
 Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), so personal data from a run never gets re-committed by accident.
 
@@ -316,7 +308,6 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 | Cancel mid-flow | Type **`B`** |
 | Video pauses on alt-tab | Discord behavior; keep player visible |
 | Mobile-only quest | Use mobile Discord |
-| Shortcut opens old path | Use **`Launch.cmd`**, or run once so `Launch.lnk` rewrites for this folder |
 | Double-clicking `.ps1` opens Notepad / wrong app | Expected — use **`Launch.cmd`** instead |
 | “Scripts disabled” / ExecutionPolicy error | Use **`Launch.cmd`** (passes `-ExecutionPolicy Bypass`) |
 | Stale files under `Games\` | Full timed runs auto-delete them; safe to delete the folder manually anytime |
@@ -356,4 +347,3 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 | `Your_Quests.json` | **You** (placeholder created on first run; paste export; gitignored) |
 | `data\` | **Tool** (created on first run; gitignored; safe to delete) |
 | `Games\` | **Tool** (created on first run; gitignored; auto-cleaned after full runs) |
-| `Launch.lnk` | **Tool** (created/rewritten on first run; gitignored) |

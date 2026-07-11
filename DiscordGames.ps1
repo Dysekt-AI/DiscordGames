@@ -7,7 +7,6 @@
   project is portable across Windows machines.
 
   Double-click:  Launch.cmd  (shipped; works without .ps1 file association)
-                 Launch.lnk  (created/updated on first run; uses pwsh when available)
   Terminal:      pwsh -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 
   Menu (default with no args):
@@ -105,8 +104,7 @@ function Initialize-Workspace {
       - data\              runtime state
       - Games\             temporary activity stubs
       - Your_Quests.json   placeholder (user pastes Discord export here)
-    Launch.lnk is created separately by Ensure-DiscordGamesShortcut.
-    None of these are committed (see .gitignore).
+    Entry point is Launch.cmd (shipped). None of the above are committed (see .gitignore).
   #>
   if (-not (Test-Path -LiteralPath $DataRoot)) {
     New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
@@ -141,6 +139,14 @@ function Initialize-Workspace {
 '@
     # UTF8 no BOM so paste-over from Discord editors stays simple
     [IO.File]::WriteAllText($QuestsFile, $stub.TrimStart() + [Environment]::NewLine)
+  }
+
+  # Drop obsolete local shortcuts from older installs (Launch.cmd is the only launcher now).
+  foreach ($legacy in @('Launch.lnk', 'PowerShell7.lnk', 'Discord Game.lnk')) {
+    $p = Join-Path $scriptBase $legacy
+    if (Test-Path -LiteralPath $p) {
+      Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
@@ -3217,93 +3223,6 @@ function Invoke-InteractiveMenu {
 
 # -------------------- Main --------------------
 
-function Ensure-ShortcutIfNeeded {
-  param(
-    [Parameter(Mandatory)][string]$LnkPath,
-    [Parameter(Mandatory)][string]$TargetPath,
-    [string]$Arguments = '',
-    [string]$WorkingDirectory = '',
-    [string]$Description = '',
-    [string]$IconLocation = ''
-  )
-
-  if ([string]::IsNullOrWhiteSpace($TargetPath)) { return $false }
-  if (-not (Test-Path -LiteralPath $TargetPath)) { return $false }
-
-  $icon = if ($IconLocation) { $IconLocation } else { "$TargetPath,0" }
-  $needsWrite = $true
-  if (Test-Path -LiteralPath $LnkPath) {
-    try {
-      $shell = New-Object -ComObject WScript.Shell
-      $existing = $shell.CreateShortcut($LnkPath)
-      if (
-        $existing.TargetPath -eq $TargetPath -and
-        [string]$existing.Arguments -eq $Arguments -and
-        [string]$existing.WorkingDirectory -eq $WorkingDirectory -and
-        [string]$existing.Description -eq $Description
-      ) {
-        $needsWrite = $false
-      }
-    } catch {
-      $needsWrite = $true
-    }
-  }
-
-  if ($needsWrite) {
-    $shell = New-Object -ComObject WScript.Shell
-    $sc = $shell.CreateShortcut($LnkPath)
-    $sc.TargetPath = $TargetPath
-    $sc.Arguments = $Arguments
-    $sc.WorkingDirectory = $WorkingDirectory
-    $sc.WindowStyle = 1
-    $sc.Description = $Description
-    $sc.IconLocation = $icon
-    $sc.Save()
-  }
-  return $true
-}
-
-function Ensure-DiscordGamesShortcut {
-  # Double-click friendly launcher next to this script (PowerShell-only, no .cmd).
-  # Paths are always derived from $scriptBase so relocating the folder just needs one run.
-  try {
-    $lnkPath = Join-Path $scriptBase 'Launch.lnk'
-    $ps1Path = Join-Path $scriptBase 'DiscordGames.ps1'
-    if (-not (Test-Path -LiteralPath $ps1Path)) {
-      if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
-        $ps1Path = $PSCommandPath
-      } elseif ($MyInvocation.MyCommand.Path -and (Test-Path -LiteralPath $MyInvocation.MyCommand.Path)) {
-        $ps1Path = $MyInvocation.MyCommand.Path
-      }
-    }
-
-    $psExe = Get-PreferredPowerShellExe
-    $expectedArgs = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$ps1Path`""
-    [void](Ensure-ShortcutIfNeeded -LnkPath $lnkPath -TargetPath $psExe -Arguments $expectedArgs `
-        -WorkingDirectory $scriptBase `
-        -Description 'Discord Games — activity + quest helper (PowerShell 7 preferred)')
-
-    # Remove legacy shortcut name if present (same folder only)
-    $legacyLnk = Join-Path $scriptBase 'Discord Game.lnk'
-    if ((Test-Path -LiteralPath $legacyLnk) -and ($legacyLnk -ne $lnkPath)) {
-      Remove-Item -LiteralPath $legacyLnk -Force -ErrorAction SilentlyContinue
-    }
-  } catch {
-    # Non-fatal: CLI still works without a shortcut
-  }
-}
-
-# Ensure double-click launcher exists / is up to date for this install path
-Ensure-DiscordGamesShortcut
-
-# Drop legacy PowerShell7.lnk (Launch.lnk is the supported launcher; see README for optional .ps1 → pwsh setup)
-try {
-  $legacyPs7 = Join-Path $scriptBase 'PowerShell7.lnk'
-  if (Test-Path -LiteralPath $legacyPs7) {
-    Remove-Item -LiteralPath $legacyPs7 -Force -ErrorAction SilentlyContinue
-  }
-} catch {}
-
 # Direct CLI modes (skip menu when flags/args were provided)
 $useMenu = $Menu -or (
   -not $Stop -and
@@ -3316,9 +3235,8 @@ $useMenu = $Menu -or (
 )
 
 if ($useMenu) {
-  # Menu draws its own single banner each loop
-  # If launched by double-click and the window would close immediately on exit,
-  # -NoExit on the shortcut keeps results readable.
+  # Menu draws its own single banner each loop.
+  # Launch.cmd passes -NoExit so the window stays open if something fails early.
   Invoke-InteractiveMenu
   return
 }

@@ -6,7 +6,7 @@ quests.json
 data/
 Games/
 
-# Machine-local shortcuts (rewritten on first run for this PC / folder)
+# Legacy shortcuts from older installs (Launch.cmd is the launcher now)
 *.lnk
 
 # OS junk
