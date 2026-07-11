@@ -3461,7 +3461,13 @@ function Show-QuestsHelp {
     Write-Warn2 'Your_Quests.json not found yet (will be created on next run).'
   }
   Write-Host ''
-  $open = Read-Host 'Open folder in Explorer? [Y/n]'
+  $back = Get-BackHint -Short
+  $open = Read-UserText -Prompt "Open folder in Explorer? [Y/n, $back = skip]" -AllowBack
+  # Esc / B → skip opening folder and return (caller continues to menu)
+  if ($null -eq $open -or (Test-IsBackInput $open) -or $open -match '^[nN]') {
+    return
+  }
+  # Enter alone or Y → open Explorer
   if ([string]::IsNullOrWhiteSpace($open) -or $open -match '^[yY]') {
     Start-Process explorer.exe $scriptBase
   }
