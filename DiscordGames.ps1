@@ -740,7 +740,12 @@ function Write-MenuCreditLine {
 
   $consoleW = Get-ConsoleContentWidth
   $inner = Get-MenuBannerInnerWidth
-  $sep = '  ·  '  # mid-dot sits at banner center when left/right halves are balanced
+  # Fixed-width fields on each side of "  ·  " so the mid-dot is always banner-center
+  # even when "By DysektAI" and "Thanks ErrorCZE" have different lengths.
+  $sep = '  ·  '
+  $sepLen = $sep.Length
+  $leftField = [int][Math]::Floor(($inner - $sepLen) / 2)
+  $rightField = $inner - $sepLen - $leftField
 
   if ($Which -eq '1') {
     # Names → GitHub profiles (Ctrl+click in Windows Terminal)
@@ -756,34 +761,16 @@ function Write-MenuCreditLine {
     $rightPlain = 'TarkovBot.eu'
   }
 
-  # Balance outer padding so the separator is exactly in the middle of the 40-col frame.
-  # Unequal name lengths (By DysektAI vs Thanks ErrorCZE) used to shift the "·".
-  $sepLen = $sep.Length
   $leftVis = Get-VisibleConsoleTextLength $leftRich
   $rightVis = Get-VisibleConsoleTextLength $rightRich
-  $contentVis = $leftVis + $sepLen + $rightVis
 
-  if ($contentVis -gt $inner) {
-    $plain = "$leftPlain$sep$rightPlain"
-    $text = if ($plain.Length -gt $inner) { $plain.Substring(0, $inner) } else { $plain }
-    $trail = [Math]::Max(0, $consoleW - $text.Length)
-    try {
-      [Console]::SetCursorPosition(0, $Y)
-      [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
-      [Console]::BackgroundColor = [ConsoleColor]::Black
-      [Console]::Write($text + (' ' * $trail))
-      [Console]::ResetColor()
-    } catch {
-      Write-Host $plain -ForegroundColor DarkCyan
-    }
-    return
-  }
+  # Right-align left half, left-align right half inside equal-ish fields → · is centered
+  $padL = [Math]::Max(0, $leftField - $leftVis)
+  $padR = [Math]::Max(0, $rightField - $rightVis)
+  # If a half is wider than its field, drop outer pad (content may overflow slightly)
+  if ($leftVis -gt $leftField) { $padL = 0 }
+  if ($rightVis -gt $rightField) { $padR = 0 }
 
-  $outer = $inner - $contentVis
-  $padLeft = [int][Math]::Floor($outer / 2)
-  $padRight = $outer - $padLeft
-  if ($padLeft -lt 0) { $padLeft = 0 }
-  if ($padRight -lt 0) { $padRight = 0 }
   $trail = [Math]::Max(0, $consoleW - $inner)
 
   try {
@@ -791,12 +778,12 @@ function Write-MenuCreditLine {
     [Console]::ForegroundColor = [ConsoleColor]::DarkCyan
     [Console]::BackgroundColor = [ConsoleColor]::Black
     [Console]::Write(
-      (' ' * $padLeft) + $leftRich + $sep + $rightRich + (' ' * $padRight) + (' ' * $trail)
+      (' ' * $padL) + $leftRich + $sep + $rightRich + (' ' * $padR) + (' ' * $trail)
     )
     [Console]::ResetColor()
   } catch {
-    $plain = "$leftPlain$sep$rightPlain"
-    Write-Host (Format-CenteredPlainText -Text $plain -Width $inner) -ForegroundColor DarkCyan
+    $plain = ((' ' * $padL) + $leftPlain + $sep + $rightPlain + (' ' * $padR))
+    Write-Host $plain -ForegroundColor DarkCyan
   }
 }
 
