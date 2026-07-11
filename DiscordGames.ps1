@@ -295,15 +295,16 @@ function Read-DurationInteractive {
 
   while ($true) {
     $raw = Read-UserText -Prompt $prompt -AllowBack:$AllowBack
-    if ($AllowBack -and $null -eq $raw) { return $null }
-    if ([string]::IsNullOrWhiteSpace($raw)) {
+    if ($AllowBack -and (Test-UserBackedOut $raw)) { return $null }
+    $rawText = if ($null -eq $raw) { '' } else { [string]$raw }
+    if ([string]::IsNullOrWhiteSpace($rawText)) {
       if ($DefaultHint) {
         try { return (ConvertTo-DurationSeconds $DefaultHint) } catch { return 0 }
       }
       return 0
     }
     try {
-      return (ConvertTo-DurationSeconds $raw)
+      return (ConvertTo-DurationSeconds $rawText)
     } catch {
       Write-Warn2 "Try 15m, 15:30, 1h30m, or 0 for no limit. $($back) returns."
     }
@@ -974,8 +975,8 @@ function Select-FromMenuOptions {
     Write-Host ''
     while ($true) {
       $choice = Read-UserText -Prompt 'Choose' -AllowBack:$AllowBack
-      if ($AllowBack -and $null -eq $choice) { return $null }
-      if ($AllowBack -and (Test-IsBackInput $choice -or $choice -eq '0')) { return $null }
+      if ($AllowBack -and (Test-UserBackedOut $choice)) { return $null }
+      if ($AllowBack -and -not (Test-UserBackedOut $choice) -and (Test-IsBackInput ([string]$choice) -or [string]$choice -eq '0')) { return $null }
       foreach ($o in $opts) {
         if ($o.Enabled -eq $false) { continue }
         if ($o.Key -and $choice -eq [string]$o.Key) { return $o.Value }
@@ -1279,6 +1280,9 @@ function Select-FromList {
   return Select-FromMenuOptions -Options $options -Title $Prompt -Footer $footer -AllowBack:$AllowBack
 }
 
+# Sentinel for "user pressed Esc / B to leave" — safer than bare $null (PS assignment quirks).
+$script:UserBackToken = [pscustomobject]@{ __DiscordGamesBack = $true }
+
 function Test-IsBackInput {
   <#
     Canonical "go back" for typed text. Used by free-text prompts after Read-UserText.
@@ -1288,6 +1292,19 @@ function Test-IsBackInput {
   if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
   $t = $Text.Trim()
   return ($t -match '^[bBqQ]$' -or $t -match '^(?i)(back|cancel|menu|esc|escape)$')
+}
+
+function Test-UserBackedOut {
+  <#
+    True when Read-UserText / free-text helpers returned a cancel (Esc or B/back).
+  #>
+  param($Value)
+  if ($null -eq $Value) { return $true }
+  try {
+    return [bool]($Value.PSObject.Properties.Match('__DiscordGamesBack').Count -gt 0)
+  } catch {
+    return $false
+  }
 }
 
 function Get-BackHint {
@@ -1324,11 +1341,10 @@ function Wait-ForUserContinue {
 function Read-UserText {
   <#
     Free-text input with consistent back keys:
-      Esc, B alone (Enter), "back"/"cancel"/"menu"/"esc"
+      Esc (immediate), B alone + Enter, "back"/"cancel"/"menu"/"esc"
     Returns:
-      $null          - user backed out (when -AllowBack)
-      [string]       - line (may be empty if user pressed Enter with no text)
-    Escape cancels immediately without needing Enter.
+      $script:UserBackToken  - user backed out (when -AllowBack) — test with Test-UserBackedOut
+      [string]               - line (may be empty if user pressed Enter with no text)
   #>
   param(
     [Parameter(Mandatory)][string]$Prompt,
@@ -1337,7 +1353,6 @@ function Read-UserText {
 
   $backHint = Get-BackHint
   $displayPrompt = if ($AllowBack -and $Prompt -notmatch '(?i)(B\s*/\s*Esc|B/Esc|\bEsc\b)') {
-    # Ensure prompts mention both keys when back is available
     if ($Prompt -match '(?i),\s*B\s*=\s*back') {
       $Prompt -replace '(?i),\s*B\s*=\s*back', ", $backHint = back"
     } elseif ($Prompt -match '(?i)or B to go back') {
@@ -1358,25 +1373,32 @@ function Read-UserText {
     while ($true) {
       $key = [Console]::ReadKey($true)
 
-      if ($key.Key -eq 'Escape') {
+      # Escape: cancel immediately (Key enum, VK 27, or control char 27)
+      $isEsc = (
+        $key.Key -eq [ConsoleKey]::Escape -or
+        [int]$key.Key -eq 27 -or
+        ($null -ne $key.KeyChar -and [int][char]$key.KeyChar -eq 27)
+      )
+      if ($isEsc) {
         if ($AllowBack) {
           Write-Host ''
-          return $null
+          return $script:UserBackToken
         }
         continue
       }
 
-      if ($key.Key -eq 'Enter') {
+      if ($key.Key -eq [ConsoleKey]::Enter) {
         Write-Host ''
         $text = $buffer.ToString()
-        if ($AllowBack -and (Test-IsBackInput $text)) { return $null }
+        if ($AllowBack -and (Test-IsBackInput $text)) {
+          return $script:UserBackToken
+        }
         return $text
       }
 
-      if ($key.Key -eq 'Backspace') {
+      if ($key.Key -eq [ConsoleKey]::Backspace) {
         if ($buffer.Length -gt 0) {
           [void]$buffer.Remove($buffer.Length - 1, 1)
-          # erase last char on screen
           Write-Host -NoNewline "`b `b"
         }
         continue
@@ -1390,10 +1412,12 @@ function Read-UserText {
       Write-Host -NoNewline $ch
     }
   } catch {
-    # Fallback if console key APIs fail
     $raw = Read-Host $displayPrompt
-    if ($AllowBack -and (Test-IsBackInput $raw)) { return $null }
-    return $raw
+    if ($AllowBack -and (Test-IsBackInput $raw)) {
+      return $script:UserBackToken
+    }
+    if ($null -eq $raw) { return '' }
+    return [string]$raw
   }
 }
 
@@ -2820,10 +2844,10 @@ function Invoke-GameActivityFlow {
     }
     while ($true) {
       $GameQuery = Read-UserText -Prompt $hint -AllowBack:$allowBack
-      if ($allowBack -and $null -eq $GameQuery) {
+      if ($allowBack -and (Test-UserBackedOut $GameQuery)) {
         return
       }
-      if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
+      if (-not [string]::IsNullOrWhiteSpace([string]$GameQuery)) { break }
       Write-Warn2 'Enter a search term, or press B / Esc to go back.'
     }
   }
@@ -3031,9 +3055,10 @@ function Select-QuestQueueSubset {
   Write-Host '  all / *     = every remaining play quest' -ForegroundColor DarkGray
   Write-Host ('  {0}      = back' -f (Get-BackHint)) -ForegroundColor DarkGray
   $raw = Read-UserText -Prompt 'Queue' -AllowBack
-  if ($null -eq $raw -or (Test-IsBackInput $raw) -or $raw -eq '0') { return $null }
-  if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+  if ((Test-UserBackedOut $raw) -or [string]$raw -eq '0') { return $null }
+  if ([string]::IsNullOrWhiteSpace([string]$raw)) { return $null }
 
+  $raw = [string]$raw
   if ($raw -match '^(all|\*)$') {
     return @($Playable)
   }
@@ -3384,7 +3409,7 @@ function Invoke-QuestPlayPicker {
     Show-PlayableQuestSummary -Quests $selected
     Write-Host ''
     $confirm = Read-UserText -Prompt "Confirm? [y/N, $(Get-BackHint -Short) = cancel]" -AllowBack
-    if ($null -eq $confirm -or (Test-IsBackInput $confirm) -or $confirm -notmatch '^[yY]') {
+    if ((Test-UserBackedOut $confirm) -or [string]$confirm -notmatch '^[yY]') {
       Write-Info 'Cancelled — nothing was hidden.'
       return
     }
@@ -3418,11 +3443,11 @@ function Invoke-QuestPlayPicker {
     Write-Host ("  Time  : {0}  (+random buffer already applied)" -f $durText)
     Write-Host ''
     $override = Read-UserText -Prompt "Duration [Enter = $durText, $(Get-BackHint -Short) = back]" -AllowBack
-    if ($null -eq $override) {
+    if (Test-UserBackedOut $override) {
       return
     }
-    if (-not [string]::IsNullOrWhiteSpace($override)) {
-      $durText = $override
+    if (-not [string]::IsNullOrWhiteSpace([string]$override)) {
+      $durText = [string]$override
     }
 
     Invoke-GameActivityFlow -GameQuery $chosen.App -DurationText $durText -FromMenu `
@@ -3438,7 +3463,7 @@ function Invoke-QuestPlayPicker {
   Show-PlayableQuestSummary -Quests $selected
   Write-Host ''
   $confirm = Read-UserText -Prompt "Start this queue? [Y/n, $(Get-BackHint -Short) = cancel]" -AllowBack
-  if ($null -eq $confirm -or (Test-IsBackInput $confirm) -or $confirm -match '^[nN]') {
+  if ((Test-UserBackedOut $confirm) -or [string]$confirm -match '^[nN]') {
     Write-Info 'Cancelled.'
     return
   }
@@ -3467,12 +3492,12 @@ function Show-QuestsHelp {
   Write-Host ''
   $back = Get-BackHint -Short
   $open = Read-UserText -Prompt "Open folder in Explorer? [Y/n, $back = skip]" -AllowBack
-  # Esc / B → skip opening folder and return (caller continues to menu)
-  if ($null -eq $open -or (Test-IsBackInput $open) -or $open -match '^[nN]') {
+  # Esc / B / n → skip opening folder and return
+  if ((Test-UserBackedOut $open) -or [string]$open -match '^[nN]') {
     return
   }
   # Enter alone or Y → open Explorer
-  if ([string]::IsNullOrWhiteSpace($open) -or $open -match '^[yY]') {
+  if ([string]::IsNullOrWhiteSpace([string]$open) -or [string]$open -match '^[yY]') {
     Start-Process explorer.exe $scriptBase
   }
 }
