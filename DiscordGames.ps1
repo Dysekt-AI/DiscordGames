@@ -546,6 +546,90 @@ function Clear-UiScreen {
   }
 }
 
+function Ensure-ConsoleLayout {
+  <#
+    Prefer a wider console so menu headers (paths/status) aren't hard-truncated.
+    Best-effort only — Windows Terminal / some hosts ignore resize.
+  #>
+  try {
+    $minW = 110
+    $minH = 34
+    $ui = $Host.UI.RawUI
+    $buf = $ui.BufferSize
+    $win = $ui.WindowSize
+
+    $bufW = [Math]::Max([int]$buf.Width, $minW)
+    $bufH = [Math]::Max([int]$buf.Height, 300)
+    $winW = [Math]::Max([int]$win.Width, [Math]::Min($minW, $bufW))
+    $winH = [Math]::Max([int]$win.Height, [Math]::Min($minH, $bufH))
+
+    # Buffer must be >= window on each dimension
+    if ($bufW -lt $winW) { $bufW = $winW }
+    if ($bufH -lt $winH) { $bufH = $winH }
+
+    if ($bufW -ne $buf.Width -or $bufH -ne $buf.Height) {
+      $ui.BufferSize = New-Object System.Management.Automation.Host.Size $bufW, $bufH
+    }
+    if ($winW -ne $win.Width -or $winH -ne $win.Height) {
+      $ui.WindowSize = New-Object System.Management.Automation.Host.Size $winW, $winH
+    }
+
+    try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+  } catch {
+    # Non-fatal (e.g. redirected host)
+  }
+}
+
+function Format-MenuTextLines {
+  <#
+    Soft-wrap long header lines so Write-PadLine truncation doesn't chop mid-status.
+    Keeps a 2-space indent on continuation rows to match the menu header style.
+  #>
+  param(
+    [string[]]$Lines,
+    [int]$Width = 0
+  )
+
+  if ($Width -le 0) {
+    try { $Width = [Math]::Max(40, [Console]::WindowWidth - 1) } catch { $Width = 80 }
+  }
+
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($line in @($Lines)) {
+    if ($null -eq $line) { continue }
+    $text = [string]$line
+    if ($text.Length -le $Width) {
+      [void]$out.Add($text)
+      continue
+    }
+
+    $indent = ''
+    if ($text -match '^( +)') { $indent = $Matches[1] }
+    $hang = $indent + '  '
+    $maxFirst = $Width
+    $maxCont = [Math]::Max(20, $Width - $hang.Length)
+
+    $remaining = $text
+    $first = $true
+    while ($remaining.Length -gt 0) {
+      $limit = if ($first) { $maxFirst } else { $maxCont }
+      if ($remaining.Length -le $limit) {
+        [void]$out.Add($(if ($first) { $remaining } else { $hang + $remaining }))
+        break
+      }
+
+      $chunk = $remaining.Substring(0, $limit)
+      $breakAt = $chunk.LastIndexOf(' ')
+      if ($breakAt -lt [Math]::Floor($limit * 0.55)) { $breakAt = $limit }
+      $piece = $remaining.Substring(0, $breakAt).TrimEnd()
+      [void]$out.Add($(if ($first) { $piece } else { $hang + $piece }))
+      $remaining = $remaining.Substring($breakAt).TrimStart()
+      $first = $false
+    }
+  }
+  return @($out)
+}
+
 function Get-DetectableApps {
   param([switch]$Quiet)
 
@@ -770,9 +854,11 @@ function Select-FromMenuOptions {
   try { $prevCursor = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch {}
 
   $statusLineY = -1
+  $questLineYs = @()
   $optionStartY = -1
   $lastOptCount = 0
   $fullPaint = $true
+  $lastWindowWidth = -1
 
   try {
     while ($true) {
@@ -782,12 +868,26 @@ function Select-FromMenuOptions {
         $idx = Move-Selection -List $opts -From $idx -Delta 1
       }
 
+      # If the user resized the console, reflow long headers instead of keeping truncated paint.
+      try {
+        $curW = [Console]::WindowWidth
+        if ($lastWindowWidth -gt 0 -and $curW -ne $lastWindowWidth) { $fullPaint = $true }
+        $lastWindowWidth = $curW
+      } catch {}
+
       $drawTitle = $Title
       if ($TitleScript) {
         try { $drawTitle = & $TitleScript } catch { $drawTitle = $Title }
       }
       $titleLines = @()
-      if ($drawTitle) { $titleLines = @($drawTitle -split "`r?`n") }
+      if ($drawTitle) {
+        $rawTitle = @($drawTitle -split "`r?`n")
+        try {
+          $titleLines = @(Format-MenuTextLines -Lines $rawTitle -Width ([Math]::Max(40, [Console]::WindowWidth - 1)))
+        } catch {
+          $titleLines = $rawTitle
+        }
+      }
 
       if ($fullPaint) {
         # Full clear so leftovers from search/browse don't show under the menu
@@ -809,6 +909,8 @@ function Select-FromMenuOptions {
         }
 
         $y = 0
+        $statusLineY = -1
+        $questLineYs = @()
         for ($ti = 0; $ti -lt $titleLines.Count; $ti++) {
           $lineText = $titleLines[$ti]
           if ($ti -eq 0) {
@@ -816,6 +918,10 @@ function Select-FromMenuOptions {
           } elseif ($lineText -like '  Status:*') {
             $statusLineY = $y
             Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Green
+          } elseif ($lineText -like '  Quests:*' -or $lineText -like '    *') {
+            # Quests header (+ soft-wrap continuation rows)
+            $questLineYs += $y
+            Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Gray
           } else {
             Write-PadLine -X 0 -Y $y -Text $lineText -Foreground Gray
           }
@@ -3070,22 +3176,33 @@ function Invoke-InteractiveMenu {
     $titleScript = {
       $a = Get-ActiveActivityInfo
       $statusLine = if ($a.Running) { $a.StatusLine } else { 'No activity running' }
-      $questLine = "Quests: $QuestsFile"
+
+      # Prefer a short leaf name so default console widths (~80-120) don't clip status.
+      $questLeaf = try { [IO.Path]::GetFileName($QuestsFile) } catch { 'Your_Quests.json' }
+      if ([string]::IsNullOrWhiteSpace($questLeaf)) { $questLeaf = 'Your_Quests.json' }
+
+      $questNote = ''
       if (Test-QuestsExportReady -Path $QuestsFile) {
         $age = (Get-Date) - (Get-Item $QuestsFile).LastWriteTime
-        $questLine += ("  (updated {0:N0} min ago)" -f $age.TotalMinutes)
+        $questNote = ("updated {0:N0} min ago" -f $age.TotalMinutes)
       } elseif (Test-Path -LiteralPath $QuestsFile) {
-        $questLine += '  (empty placeholder — paste Discord export, menu [6])'
+        $questNote = 'empty placeholder — paste Discord export (menu [6])'
       } else {
-        $questLine += '  (missing — import from Discord Network export)'
+        $questNote = 'missing — import from Discord Network export'
       }
+
+      # Keep the full path available, but on its own line so long paths wrap cleanly.
+      $questMain = "  Quests: $questLeaf  ($questNote)"
+      $questPath = "  Path:   $QuestsFile"
+
       @(
         '========================================',
         '         Discord Games',
         '========================================',
         '',
         "  Status: $statusLine",
-        "  $questLine",
+        $questMain,
+        $questPath,
         ''
       ) -join [Environment]::NewLine
     }
@@ -3222,6 +3339,9 @@ function Invoke-InteractiveMenu {
 }
 
 # -------------------- Main --------------------
+
+# Widen the console when possible so menu headers aren't hard-truncated.
+Ensure-ConsoleLayout
 
 # Direct CLI modes (skip menu when flags/args were provided)
 $useMenu = $Menu -or (

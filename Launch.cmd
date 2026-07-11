@@ -24,6 +24,10 @@ if not exist "%~dp0DiscordGames.ps1" (
   exit /b 1
 )
 
+rem Prefer a wider default console when the host honors `mode` (classic conhost).
+rem Windows Terminal / some hosts ignore this; the script also requests a larger size.
+mode con cols=110 lines=35 >nul 2>&1
+
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -NoExit -File "%~dp0DiscordGames.ps1" %*
 set "ERR=%ERRORLEVEL%"
 if not "%ERR%"=="0" (
