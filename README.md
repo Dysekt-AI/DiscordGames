@@ -13,18 +13,16 @@ All paths are resolved from the script’s own folder, so you can move or share 
 ## Folder layout
 
 ```
-DiscordGames/
-  DiscordGames.ps1         # All logic (the only program)
-  Launch.lnk               # Double-click launcher (auto-created/updated; uses pwsh if available)
-  README.md                # This file
-  Your_Quests.json         # Your full Discord quests/@me export (you paste this)
-  data/                    # Tool-generated state (safe to delete; rebuilt as needed)
-    quests.desktop.json    # Auto cache: desktop-relevant quests only
-    quests.completed.json  # Local "done" marks so finished quests leave menu [1]
-    .active.json           # Current activity process marker (runtime)
-    .timers.json           # Auto-close timer marker (runtime)
-    .hosts/                # Per-app live countdown host scripts (runtime)
-  Games/                   # Temporary activity stubs (auto-cleaned after a full successful run)
+DiscordGames/                 # Repo ships only the three product files:
+  DiscordGames.ps1            #   all logic
+  README.md                   #   this file
+  .gitignore                  #   keeps user data out of git
+
+# Created on first run (gitignored — not in the repo):
+  Launch.lnk                  # Double-click launcher (uses pwsh if available)
+  Your_Quests.json            # Placeholder → you paste Discord quests/@me here
+  data/                       # Tool runtime state (safe to delete; rebuilt)
+  Games/                      # Temporary activity stubs (auto-cleaned after full runs)
 ```
 
 ---
@@ -303,16 +301,22 @@ That is a one-time Windows setting. Discord Games itself still prefers **`Launch
 
 ## Sharing / moving the folder
 
-1. Copy the whole `DiscordGames` folder anywhere on Windows (or clone the repo).
-2. Run once so paths / `Launch.lnk` are created for this PC:
+1. Clone or copy the repo (product files only).
+2. Run once — first start scaffolds the workspace:
 
    ```powershell
    pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
    ```
 
-   After that you can use **`Launch.lnk`**.
-3. Each user exports their own `Your_Quests.json` (menu **[6]**). Never share someone else’s export — it can include account-linked progress.
-4. Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`). Safe to zip the folder as-is after a run; for a bare share, those paths are already excluded from the repo.
+   Creates (if missing):
+   - `Launch.lnk` — double-click launcher for this PC
+   - `Your_Quests.json` — empty `{ "quests": [] }` placeholder (paste your export over it)
+   - `data\` / `Games\` — runtime folders
+
+3. Menu **[6]**: export Discord `quests/@me` → paste into `Your_Quests.json`.
+4. Use **`Launch.lnk`** afterwards.
+
+Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), so personal data from a run never gets re-committed by accident.
 
 ---
 
@@ -361,8 +365,8 @@ That is a one-time Windows setting. Discord Games itself still prefers **`Launch
 
 | File | Owner |
 |------|--------|
-| `Your_Quests.json` | **You** (export; gitignored) |
-| `data\` | **Tool** (runtime; gitignored; safe to delete) |
-| `Games\` | **Tool** (temporary stubs; gitignored; auto-cleaned after full runs) |
-| `Launch.lnk` | **Tool** (created/rewritten on first run for this PC; gitignored) |
-| `.gitignore` | **Repo** (keeps user data out of git) |
+| `DiscordGames.ps1` / `README.md` / `.gitignore` | **Repo** (shipped) |
+| `Your_Quests.json` | **You** (placeholder created on first run; paste export; gitignored) |
+| `data\` | **Tool** (created on first run; gitignored; safe to delete) |
+| `Games\` | **Tool** (created on first run; gitignored; auto-cleaned after full runs) |
+| `Launch.lnk` | **Tool** (created/rewritten on first run; gitignored) |

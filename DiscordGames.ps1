@@ -72,9 +72,6 @@ $scriptBase = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
 
 # Tool-generated state lives under data\ so the root stays clean for sharing.
 $DataRoot = Join-Path $scriptBase 'data'
-if (-not (Test-Path -LiteralPath $DataRoot)) {
-  New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
-}
 
 if ([string]::IsNullOrWhiteSpace($GamesRoot)) {
   $GamesRoot = Join-Path $scriptBase 'Games'
@@ -100,6 +97,53 @@ $QuestsDesktopCache = Join-Path $DataRoot 'quests.desktop.json'
 # Locally finished PLAY quests (export can stay stale until you re-export from Discord).
 # Used so completed runs disappear from [1] without waiting for a new quests/@me dump.
 $QuestsCompletedFile = Join-Path $DataRoot 'quests.completed.json'
+
+function Initialize-Workspace {
+  <#
+    First-run scaffold for a clean clone:
+      - data\              runtime state
+      - Games\             temporary activity stubs
+      - Your_Quests.json   placeholder (user pastes Discord export here)
+    Launch.lnk is created separately by Ensure-DiscordGamesShortcut.
+    None of these are committed (see .gitignore).
+  #>
+  if (-not (Test-Path -LiteralPath $DataRoot)) {
+    New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+  }
+  if (-not (Test-Path -LiteralPath $GamesRoot)) {
+    New-Item -ItemType Directory -Force -Path $GamesRoot | Out-Null
+  }
+
+  # Placeholder only — never overwrite a real export (any non-empty file the user owns).
+  $needQuestsStub = $false
+  if (-not (Test-Path -LiteralPath $QuestsFile)) {
+    $needQuestsStub = $true
+  } else {
+    try {
+      $fi = Get-Item -LiteralPath $QuestsFile
+      if ($fi.Length -eq 0) {
+        $needQuestsStub = $true
+      } else {
+        $raw = Get-Content -LiteralPath $QuestsFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ([string]::IsNullOrWhiteSpace($raw)) { $needQuestsStub = $true }
+      }
+    } catch {
+      $needQuestsStub = $true
+    }
+  }
+
+  if ($needQuestsStub) {
+    $stub = @'
+{
+  "quests": []
+}
+'@
+    # UTF8 no BOM so paste-over from Discord editors stays simple
+    [IO.File]::WriteAllText($QuestsFile, $stub.TrimStart() + [Environment]::NewLine)
+  }
+}
+
+Initialize-Workspace
 
 function Get-PowerShell7ExeCandidates {
   # All places pwsh may live on this machine (machine-local, never hardcode a user path).
@@ -1718,16 +1762,48 @@ function Get-QuestsSourceStamp {
   return ('{0}|{1}' -f $fi.Length, $fi.LastWriteTimeUtc.Ticks)
 }
 
+function Test-QuestsExportReady {
+  <#
+    True when Your_Quests.json looks like a real Discord export (not the empty placeholder).
+  #>
+  param([string]$Path = $QuestsFile)
+
+  if (-not (Test-Path -LiteralPath $Path)) { return $false }
+  try {
+    $fi = Get-Item -LiteralPath $Path
+    if ($fi.Length -lt 20) { return $false }
+    $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
+    $data = $raw | ConvertFrom-Json
+    if ($null -eq $data) { return $false }
+    if ($data -is [System.Array]) { return $data.Count -gt 0 }
+    if ($data.PSObject.Properties.Name -contains 'quests') {
+      return @($data.quests).Count -gt 0
+    }
+    return $false
+  } catch {
+    return $false
+  }
+}
+
 function Get-AllQuestStatesFromExport {
   param([string]$Path)
 
   if (-not (Test-Path -LiteralPath $Path)) { return @() }
 
-  $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
-  $data = $raw | ConvertFrom-Json
+  try {
+    $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
+    $data = $raw | ConvertFrom-Json
+  } catch {
+    Write-Warn2 "Could not parse quests file (need full Discord export JSON): $_"
+    return @()
+  }
 
   $quests = @()
-  if ($data.PSObject.Properties.Name -contains 'quests') {
+  if ($null -eq $data) {
+    return @()
+  } elseif ($data.PSObject.Properties.Name -contains 'quests') {
     $quests = @($data.quests)
   } elseif ($data -is [System.Array]) {
     $quests = @($data)
@@ -1874,7 +1950,11 @@ function Show-QuestList {
   }
 
   if ($rows.Count -eq 0) {
-    Write-Warn2 'No quests found. Re-export quests/@me into Your_Quests.json.'
+    if (-not (Test-QuestsExportReady -Path $Path)) {
+      Write-Warn2 'Your_Quests.json is empty (placeholder). Export quests/@me from Discord (menu [6]).'
+    } else {
+      Write-Warn2 'No quests found. Re-export quests/@me into Your_Quests.json.'
+    }
     return
   }
 
@@ -2961,11 +3041,13 @@ function Show-QuestsHelp {
   Write-Host "  6. Paste into: $QuestsFile" -ForegroundColor DarkGray
   Write-Host ''
   Write-Host "Quests file: $QuestsFile" -ForegroundColor Cyan
-  if (Test-Path $QuestsFile) {
+  if (Test-QuestsExportReady -Path $QuestsFile) {
     $fi = Get-Item $QuestsFile
-    Write-Ok ("Exists ({0:N0} KB, updated {1})" -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+    Write-Ok ("Ready ({0:N0} KB, updated {1})" -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+  } elseif (Test-Path -LiteralPath $QuestsFile) {
+    Write-Warn2 'Placeholder only — paste a real Discord quests/@me export into this file.'
   } else {
-    Write-Warn2 'Your_Quests.json not found yet.'
+    Write-Warn2 'Your_Quests.json not found yet (will be created on next run).'
   }
   Write-Host ''
   $open = Read-Host 'Open folder in Explorer? [Y/n]'
@@ -2982,9 +3064,11 @@ function Invoke-InteractiveMenu {
       $a = Get-ActiveActivityInfo
       $statusLine = if ($a.Running) { $a.StatusLine } else { 'No activity running' }
       $questLine = "Quests: $QuestsFile"
-      if (Test-Path $QuestsFile) {
+      if (Test-QuestsExportReady -Path $QuestsFile) {
         $age = (Get-Date) - (Get-Item $QuestsFile).LastWriteTime
         $questLine += ("  (updated {0:N0} min ago)" -f $age.TotalMinutes)
+      } elseif (Test-Path -LiteralPath $QuestsFile) {
+        $questLine += '  (empty placeholder — paste Discord export, menu [6])'
       } else {
         $questLine += '  (missing — import from Discord Network export)'
       }
