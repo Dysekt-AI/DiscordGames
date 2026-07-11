@@ -3782,8 +3782,8 @@ function Invoke-InteractiveMenu {
         }
       }
       '^6$' {
+        # Help screen already pauses on Open folder? (Y/n/B/Esc) — no second "press any key"
         Show-QuestsHelp
-        Wait-ForUserContinue
       }
       '^7$' {
         Start-Process explorer.exe $scriptBase
