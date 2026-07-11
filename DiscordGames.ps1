@@ -3,10 +3,11 @@
   Discord Games — interactive activity + offline quest helper.
 
 .DESCRIPTION
-  Single PowerShell script (no .cmd wrappers). All paths are relative to this script's
-  folder so the project is portable across Windows machines.
+  Single PowerShell script. All paths are relative to this script's folder so the
+  project is portable across Windows machines.
 
-  Double-click:  Launch.lnk  (created/updated next to this script)
+  Double-click:  Launch.cmd  (shipped; works without .ps1 file association)
+                 Launch.lnk  (created/updated on first run; uses pwsh when available)
   Terminal:      pwsh -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 
   Menu (default with no args):

@@ -13,13 +13,14 @@ All paths are resolved from the script’s own folder, so you can move or share 
 ## Folder layout
 
 ```
-DiscordGames/                 # Repo ships only the three product files:
+DiscordGames/                 # Repo ships:
   DiscordGames.ps1            #   all logic
+  Launch.cmd                  #   double-click entry (no .ps1 association needed)
   README.md                   #   this file
   .gitignore                  #   keeps user data out of git
 
 # Created on first run (gitignored — not in the repo):
-  Launch.lnk                  # Double-click launcher (uses pwsh if available)
+  Launch.lnk                  # Optional nicer shortcut (uses pwsh when available)
   Your_Quests.json            # Placeholder → you paste Discord quests/@me here
   data/                       # Tool runtime state (safe to delete; rebuilt)
   Games/                      # Temporary activity stubs (auto-cleaned after full runs)
@@ -31,15 +32,16 @@ DiscordGames/                 # Repo ships only the three product files:
 
 ### Open the menu
 
-- **Double-click** `Launch.lnk`, or
-- Terminal (from wherever you put the folder):
+1. **Double-click `Launch.cmd`** (always works — does not need `.ps1` associated with PowerShell)
+2. Or **double-click `Launch.lnk`** after the first run (nicer icon; rewritten for this PC)
+3. Or terminal:
 
 ```powershell
 cd path\to\DiscordGames
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 ```
 
-The shortcut rewrites itself to the current folder on first run after a move.
+`Launch.cmd` finds PowerShell 7 (`pwsh`) when installed, otherwise Windows PowerShell 5.1, and runs the script with `-ExecutionPolicy Bypass`. You never have to set a default app for `.ps1` to use Discord Games.
 
 ### Discord setting required for activity
 
@@ -275,46 +277,35 @@ This tool does **not** auto-complete video/mobile quests or send fake heartbeats
 | **PowerShell 7** (`pwsh`) | Preferred if installed |
 | **Windows PowerShell 5.1** | Fallback |
 
-**`Launch.lnk`** is the supported way to open Discord Games. It is rewritten on every
-script start for **this** PC / folder (discovers `pwsh` when available; otherwise uses
-Windows PowerShell). You do **not** need `.ps1` double-click to work.
+| Launcher | Role |
+|----------|------|
+| **`Launch.cmd`** | **Primary / shipped.** Double-click on any Windows PC. No `.ps1` association required. |
+| **`Launch.lnk`** | Created on first run; prefers `pwsh` on this PC. Optional convenience. |
+
+You do **not** need `.ps1` double-click to work to use Discord Games.
 
 ### Optional: open all `.ps1` files with PowerShell 7
 
-If you also want Windows to run any `.ps1` with `pwsh` (Editor / Notepad is a common default):
+Only if you also want *any* `.ps1` (outside this tool) to run under `pwsh`:
 
 1. Install PowerShell 7 if needed: `winget install Microsoft.PowerShell`
 2. Right-click any `.ps1` → **Open with** → **Choose another app**
 3. **More apps** → **Look for another app on this PC**
-4. Go to:
+4. Go to `C:\Program Files\PowerShell\7` → select **`pwsh.exe`** → **Always**
 
-   ```text
-   C:\Program Files\PowerShell\7
-   ```
-
-5. Select **`pwsh.exe`** → **Open**
-6. Check **Always** (wording varies slightly by Windows version)
-
-That is a one-time Windows setting. Discord Games itself still prefers **`Launch.lnk`**.
+Discord Games still prefers **`Launch.cmd`** (or `Launch.lnk`) and does not depend on this.
 
 ---
 
 ## Sharing / moving the folder
 
-1. Clone or copy the repo (product files only).
-2. Run once — first start scaffolds the workspace:
-
-   ```powershell
-   pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
-   ```
-
-   Creates (if missing):
-   - `Launch.lnk` — double-click launcher for this PC
-   - `Your_Quests.json` — empty `{ "quests": [] }` placeholder (paste your export over it)
+1. Clone or copy the repo.
+2. **Double-click `Launch.cmd`** — first start scaffolds the workspace:
+   - `Launch.lnk` — optional local shortcut for this PC
+   - `Your_Quests.json` — empty `{ "quests": [] }` placeholder
    - `data\` / `Games\` — runtime folders
-
 3. Menu **[6]**: export Discord `quests/@me` → paste into `Your_Quests.json`.
-4. Use **`Launch.lnk`** afterwards.
+4. Keep using **`Launch.cmd`** (or `Launch.lnk` after it exists).
 
 Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), so personal data from a run never gets re-committed by accident.
 
@@ -330,8 +321,9 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 | Cancel mid-flow | Type **`B`** |
 | Video pauses on alt-tab | Discord behavior; keep player visible |
 | Mobile-only quest | Use mobile Discord |
-| Shortcut opens old path | Run the script once from the new folder (it rewrites `Launch.lnk`) |
-| Double-clicking `.ps1` opens Notepad / wrong app | Use **`Launch.lnk`**, or set default to `C:\Program Files\PowerShell\7\pwsh.exe` (see PowerShell version) |
+| Shortcut opens old path | Use **`Launch.cmd`**, or run once so `Launch.lnk` rewrites for this folder |
+| Double-clicking `.ps1` opens Notepad / wrong app | Use **`Launch.cmd`** (no association needed). Optional `.ps1` → `pwsh` setup is in PowerShell version |
+| “Scripts disabled” / ExecutionPolicy error | Use **`Launch.cmd`** (passes `-ExecutionPolicy Bypass`) |
 | Stale files under `Games\` | Full timed runs auto-delete them; safe to delete the folder manually anytime |
 
 ---
@@ -349,7 +341,7 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 
 - A general custom-RPC replacement (use CustomRPC for that)
 - A video/mobile quest auto-completer
-- A multi-file toolkit — logic is `DiscordGames.ps1` only
+- A multi-file toolkit — logic is `DiscordGames.ps1` (`Launch.cmd` is only a double-click entry)
 
 ---
 
@@ -365,7 +357,7 @@ Git ignores user/runtime junk (`Your_Quests.json`, `data\`, `Games\`, `*.lnk`), 
 
 | File | Owner |
 |------|--------|
-| `DiscordGames.ps1` / `README.md` / `.gitignore` | **Repo** (shipped) |
+| `DiscordGames.ps1` / `Launch.cmd` / `README.md` / `.gitignore` | **Repo** (shipped) |
 | `Your_Quests.json` | **You** (placeholder created on first run; paste export; gitignored) |
 | `data\` | **Tool** (created on first run; gitignored; safe to delete) |
 | `Games\` | **Tool** (created on first run; gitignored; auto-cleaned after full runs) |
