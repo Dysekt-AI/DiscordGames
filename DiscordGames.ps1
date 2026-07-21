@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Discord Games — interactive activity + offline quest helper.
 
@@ -13,7 +13,8 @@
     - [1] Start PLAY quest game (primary)
     - browse quests, stop activity
     - free/misc any-game activity (optional)
-    - update-quests help
+    - [6] how to update Your_Quests.json (console snippet + Network tab)
+    - [7] import quests from clipboard (after running snippet in Discord)
 
   Optional CLI:
     -Game / -Duration / -Stop / -ListQuests / -PlayQuests / ...
@@ -33,7 +34,7 @@
 
 .NOTES
   Activity Privacy must be on in Discord.
-  Quests: export GET quests/@me from DevTools Network into Your_Quests.json (no token).
+  Quests: export GET quests/@me from Discord (console snippet or DevTools Network) into Your_Quests.json (no token).
 
   Credits:
     Built by DysektAI  — https://github.com/DysektAI  · https://DysektAI.com/
@@ -108,7 +109,7 @@ function Initialize-Workspace {
     First-run scaffold for a clean clone:
       - data\              runtime state
       - Games\             temporary activity stubs
-      - Your_Quests.json   placeholder (user pastes Discord export here)
+      - Your_Quests.json   placeholder (user imports Discord export via menu [7] or pastes here)
     Entry point is Launch.cmd (shipped). None of the above are committed (see .gitignore).
   #>
   if (-not (Test-Path -LiteralPath $DataRoot)) {
@@ -219,6 +220,44 @@ function Get-MarkerPath {
 
 function Get-TimerMarkerPath {
   Join-Path $DataRoot '.timers.json'
+}
+
+function Get-QueueSignalDir {
+  Join-Path $DataRoot '.queue'
+}
+
+function Set-QueueSignal {
+  <#
+    Write a signal flag file that the queue loop polls.
+    Used by HTA buttons (Skip quest / Exit queue) and keyboard handlers.
+  #>
+  param([Parameter(Mandatory)][ValidateSet('skip','stop')][string]$Type)
+  $dir = Get-QueueSignalDir
+  if (-not (Test-Path -LiteralPath $dir)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  }
+  $path = Join-Path $dir "$Type.flag"
+  Set-Content -LiteralPath $path -Value (Get-Date).ToString('o') -Encoding UTF8
+}
+
+function Get-QueueSignal {
+  <#
+    Returns 'skip', 'stop', or $null if no signal pending.
+  #>
+  $dir = Get-QueueSignalDir
+  if (-not (Test-Path -LiteralPath $dir)) { return $null }
+  $skipFile = Join-Path $dir 'skip.flag'
+  $stopFile = Join-Path $dir 'stop.flag'
+  if (Test-Path -LiteralPath $stopFile) { return 'stop' }
+  if (Test-Path -LiteralPath $skipFile) { return 'skip' }
+  return $null
+}
+
+function Clear-QueueSignals {
+  $dir = Get-QueueSignalDir
+  if (-not (Test-Path -LiteralPath $dir)) { return }
+  Remove-Item -LiteralPath (Join-Path $dir 'skip.flag') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $dir 'stop.flag') -Force -ErrorAction SilentlyContinue
 }
 
 function ConvertTo-DurationSeconds {
@@ -368,14 +407,19 @@ function Start-ActivityAutoClose {
 `$gameName = '$gameNameEsc'
 Start-Sleep -Seconds `$seconds
 `$p = Get-Process -Id `$targetPid -ErrorAction SilentlyContinue
+`$wasRunning = `$false
 if (`$p) {
+  `$wasRunning = `$true
   Stop-Process -Id `$targetPid -Force -ErrorAction SilentlyContinue
   Get-CimInstance Win32_Process -Filter "ParentProcessId = `$targetPid" | ForEach-Object {
     Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue
   }
 }
-# Full scheduled run finished — hide this quest from local play list until export is refreshed.
-if (`$questId -and `$completedPath) {
+# Only mark complete if the process was still running when the timer fired
+# (meaning it ran the full scheduled duration). If it was already dead, the
+# user stopped early or Wait-ActivityProcessExit already handled it — don't
+# mark complete here.
+if (`$wasRunning -and `$questId -and `$completedPath) {
   try {
     `$store = @{ quests = @() }
     if (Test-Path -LiteralPath `$completedPath) {
@@ -902,7 +946,7 @@ function Read-MenuKey {
   switch ($key.Key) {
     'UpArrow'    { return 'up' }
     'DownArrow'  { return 'down' }
-    'LeftArrow'  { return 'up' }
+    'LeftArrow'  { return 'back' }
     'RightArrow' { return 'down' }
     'Enter'      { return 'enter' }
     'Escape'     { return 'back' }
@@ -932,7 +976,7 @@ function Select-FromMenuOptions {
     [scriptblock]$OptionsScript = $null,
     [string]$Title = '',
     [scriptblock]$TitleScript = $null,
-    [string]$Footer = 'Up/Down or W/S  |  Enter select  |  B / Esc back',
+    [string]$Footer = 'Up/Down or W/S  |  Enter select  |  Left / B / Esc back',
     [int]$SelectedIndex = 0,
     [switch]$AllowBack,
     [int]$RefreshMs = 0
@@ -1272,7 +1316,7 @@ function Select-FromList {
   }
 
   $footer = if ($AllowBack) {
-    'Up/Down or W/S  |  Enter select  |  B / Esc back  |  number still works'
+    'Up/Down or W/S  |  Enter select  |  Left / B / Esc back  |  number still works'
   } else {
     'Up/Down or W/S  |  Enter select  |  number still works'
   }
@@ -1320,8 +1364,8 @@ function Test-UserBackedOut {
 
 function Get-BackHint {
   param([switch]$Short)
-  if ($Short) { return 'B/Esc' }
-  return 'B / Esc'
+  if ($Short) { return 'Left/B/Esc' }
+  return 'Left / B / Esc'
 }
 
 function Wait-ForUserContinue {
@@ -1559,11 +1603,15 @@ function Get-PreferredExecutable($executables) {
 }
 
 function Resolve-SourceBinary {
-  # Use Windows PowerShell (not pwsh) as the renamed detectable host.
-  # It reliably creates its own console window with Start-Process and can
-  # run the live countdown script under the game's process name/path.
-  # Modern notepad.exe is an App Execution Alias stub that often exits immediately.
+  # Prefer mshta.exe as the renamed detectable host. It creates a real GUI
+  # window owned by the renamed process itself, so Discord's foreground-window
+  # detection matches the game binary even when Windows Terminal is the default
+  # console host (WT steals foreground from console-based hosts like powershell.exe).
+  # Falls back to Windows PowerShell (own console via Start-Process) then cmd.exe.
+  # Modern notepad.exe / calc.exe are App Execution Alias stubs that exit immediately.
   $candidates = @(
+    "$env:SystemRoot\System32\mshta.exe",
+    "$env:SystemRoot\SysWOW64\mshta.exe",
     "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe",
     "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe",
     "$env:SystemRoot\System32\cmd.exe"
@@ -1571,7 +1619,7 @@ function Resolve-SourceBinary {
   foreach ($c in $candidates) {
     if ($c -and (Test-Path -LiteralPath $c)) { return $c }
   }
-  throw 'Could not find a suitable source executable (powershell.exe / cmd.exe).'
+  throw 'Could not find a suitable source executable (mshta.exe / powershell.exe / cmd.exe).'
 }
 
 function Get-SafeGameFolderName {
@@ -1717,7 +1765,7 @@ function New-ActivityExecutable {
   New-Item -ItemType Directory -Force -Path $fullDir | Out-Null
 
   $src = Resolve-SourceBinary
-  # Always refresh host binary so older cmd.exe stubs get upgraded to powershell.exe for live UI
+  # Always refresh host binary so older cmd.exe/powershell.exe stubs get upgraded to mshta.exe
   Copy-Item -Force -Path $src -Destination $fullExe
   Unblock-File -Path $fullExe -ErrorAction SilentlyContinue
 
@@ -1891,6 +1939,192 @@ while (`$true) {
   return $ScriptPath
 }
 
+function ConvertTo-HtmlSafe {
+  param([string]$Text)
+  if ($null -eq $Text) { return '' }
+  return $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;').Replace("'", '&#39;')
+}
+
+function Write-ActivityHostHta {
+  <#
+    GUI activity host for mshta.exe-based stubs. Renders an HTML Application
+    window owned by the renamed detectable process so Discord's foreground-window
+    detection matches the game binary even under Windows Terminal as default console.
+  #>
+  param(
+    [Parameter(Mandatory)][string]$ScriptPath,
+    [Parameter(Mandatory)][string]$GameName,
+    [Parameter(Mandatory)][string]$DetectablePath,
+    [int]$DurationSeconds = 0,
+    [string]$EndsAtIso = '',
+    [string]$QuestName = '',
+    [switch]$IsQueue
+  )
+
+  $gameHtml = ConvertTo-HtmlSafe $GameName
+  $exeHtml = ConvertTo-HtmlSafe $DetectablePath
+  $questHtml = ConvertTo-HtmlSafe $QuestName
+
+  # HTA runs in IE's JScript engine (IE8 compat by default) which cannot parse
+  # ISO 8601 date strings. Pass the end time as a Unix epoch (ms) instead.
+  $endsEpoch = 0
+  if ($DurationSeconds -gt 0 -and $EndsAtIso) {
+    try {
+      $dt = [DateTime]::Parse($EndsAtIso)
+      $endsEpoch = [long](($dt.ToUniversalTime() - [DateTime]'1970-01-01').TotalMilliseconds)
+    } catch {
+      $endsEpoch = 0
+    }
+  }
+
+  $content = @"
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Playing: $gameHtml</title>
+<HTA:APPLICATION
+  ID="DiscordGamesActivity"
+  APPLICATIONNAME="DiscordGamesActivity"
+  BORDER="dialog"
+  CAPTION="yes"
+  CONTEXTMENU="no"
+  INNERBORDER="no"
+  MAXIMIZEBUTTON="no"
+  MINIMIZEBUTTON="yes"
+  SCROLL="no"
+  SELECTION="no"
+  SHOWINTASKBAR="yes"
+  SINGLEINSTANCE="no"
+  SYSMENU="yes"
+  WINDOWSTATE="normal"
+/>
+<style>
+  body { font-family: 'Segoe UI', Consolas, monospace; background: #0b0f14; color: #e6edf3; margin: 0; padding: 16px 20px; }
+  .title { font-size: 14px; color: #58a6ff; margin-bottom: 12px; font-weight: 600; }
+  .row { font-size: 13px; line-height: 1.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .label { color: #7d8590; display: inline-block; width: 64px; }
+  .val { color: #e6edf3; }
+  .big { font-size: 24px; font-weight: 700; color: #3fb950; margin: 12px 0 4px; }
+  .pct { font-size: 12px; color: #7d8590; }
+  .bar { height: 6px; background: #21262d; margin: 6px 0 14px; overflow: hidden; }
+  .bar > div { height: 100%; background: #3fb950; }
+  .note { font-size: 12px; color: #7d8590; margin-top: 10px; }
+  .btn { margin-top: 14px; }
+  .btn button { margin-right: 8px; }
+  button { font-size: 12px; padding: 6px 16px; background: #21262d; color: #e6edf3; border: 1px solid #30363d; cursor: pointer; }
+  button:hover { background: #30363d; }
+  button.skip { border-color: #d29922; color: #d29922; }
+  button.skip:hover { background: #2d2200; }
+  button.exit { border-color: #f85149; color: #f85149; }
+  button.exit:hover { background: #2d0a0a; }
+</style>
+</head>
+<body>
+<div class="title">Discord activity active</div>
+<div class="row"><span class="label">Game</span><span class="val">$gameHtml</span></div>
+<div class="row" id="questRow" style="display:none"><span class="label">Quest</span><span class="val">$questHtml</span></div>
+<div class="row"><span class="label">Exe</span><span class="val">$exeHtml</span></div>
+<div class="big" id="big">--</div>
+<div class="pct" id="pct"></div>
+<div class="bar"><div id="bar" style="width:0%"></div></div>
+<div class="note" id="note">Keep this window open. Close it to end the activity early.</div>
+<div class="btn">
+  <button onclick="window.close()">End activity</button>$(if ($IsQueue) { @"
+  <button class="skip" onclick="writeSignal('skip')">Skip quest</button>
+  <button class="exit" onclick="writeSignal('stop')">Exit queue</button>
+"@ })
+</div>
+<script>
+var gameName = "$gameHtml";
+var durationSeconds = $DurationSeconds;
+var endsEpoch = $endsEpoch;
+var startedAt = new Date().getTime();
+var endsAt = null;
+if (durationSeconds > 0 && endsEpoch > 0) { endsAt = new Date(endsEpoch); }
+else if (durationSeconds > 0) { endsAt = new Date(startedAt + durationSeconds * 1000); }
+if ("$questHtml") { document.getElementById("questRow").style.display = ""; }
+
+function fmt(sec) {
+  if (sec < 0) sec = 0;
+  sec = Math.floor(sec);
+  var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h > 0) return h + "h " + (m<10?"0":"") + m + "m " + (s<10?"0":"") + s + "s";
+  if (m > 0) return m + "m " + (s<10?"0":"") + s + "s";
+  return s + "s";
+}
+
+function setText(el, txt) {
+  if (el.textContent !== undefined) { el.textContent = txt; }
+  else { el.innerText = txt; }
+}
+
+function tick() {
+  var now = new Date();
+  var elapsed = Math.floor((now.getTime() - startedAt) / 1000);
+  if (elapsed < 0) elapsed = 0;
+  var big = document.getElementById("big");
+  var pct = document.getElementById("pct");
+  var bar = document.getElementById("bar");
+  var note = document.getElementById("note");
+  if (endsAt) {
+    var left = Math.ceil((endsAt.getTime() - now.getTime()) / 1000);
+    if (left < 0) left = 0;
+    var p = durationSeconds > 0 ? Math.min(100, Math.max(0, Math.round(((durationSeconds - left) / durationSeconds) * 100))) : 0;
+    if (isNaN(p)) p = 0;
+    document.title = "Playing: " + gameName + " | " + fmt(left) + " left";
+    setText(big, fmt(left) + " left");
+    setText(pct, "ends " + endsAt.toLocaleTimeString() + "  -  " + p + "%");
+    bar.style.width = p + "%";
+    if (left <= 0) {
+      setText(big, "Time up");
+      setText(note, "Time up - closing...");
+      window.close();
+      return;
+    }
+  } else {
+    document.title = "Playing: " + gameName + " | " + fmt(elapsed) + " elapsed";
+    setText(big, fmt(elapsed) + " elapsed");
+    setText(pct, "open-ended");
+    bar.style.width = "100%";
+  }
+}
+
+try { window.resizeTo($(if ($IsQueue) { '520' } else { '440' }), 330); } catch(e) {}
+try { window.moveTo((screen.width - $(if ($IsQueue) { '520' } else { '440' })) / 2, (screen.height - 330) / 2); } catch(e) {}
+tick();
+setInterval(tick, 1000);
+$(if ($IsQueue) {
+  $signalDir = (Get-QueueSignalDir)
+  $signalDirAbs = [IO.Path]::GetFullPath($signalDir)
+  $signalDirJs = $signalDirAbs.Replace('\', '\\')
+  @"
+function writeSignal(type) {
+  try {
+    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var dir = "$signalDirJs";
+    if (!fso.FolderExists(dir)) { fso.CreateFolder(dir); }
+    var f = fso.CreateTextFile(dir + "\\" + type + ".flag", true);
+    f.Write(new Date().toString());
+    f.Close();
+  } catch(e) {}
+  window.close();
+}
+"@
+})
+</script>
+</body>
+</html>
+"@
+
+  $dir = Split-Path -Parent $ScriptPath
+  if (-not (Test-Path -LiteralPath $dir)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  }
+  Set-Content -LiteralPath $ScriptPath -Value $content -Encoding UTF8
+  return $ScriptPath
+}
+
 function Start-ActivityProcess {
   param(
     [Parameter(Mandatory)]$Activity,
@@ -1899,7 +2133,8 @@ function Start-ActivityProcess {
     [int]$DurationSeconds = 0,
     [string]$QuestId = '',
     [string]$QuestName = '',
-    [string]$QuestApp = ''
+    [string]$QuestApp = '',
+    [switch]$IsQueue
   )
 
   # Hard gate: never launch a second activity while one is already running.
@@ -1911,22 +2146,40 @@ function Start-ActivityProcess {
   $startedAt = Get-Date
   $endsAtIso = if ($DurationSeconds -gt 0) { $startedAt.AddSeconds($DurationSeconds).ToString('o') } else { '' }
 
-  # Live countdown UI script under data\.hosts\<AppId>\ (no spaces — reliable -File arg)
+  # Live countdown UI under data\.hosts\<AppId>\ (no spaces — reliable -File arg).
+  # mshta.exe host renders a GUI HTA window; powershell/cmd hosts use the PS1 UI.
   $hostsRoot = Join-Path $DataRoot '.hosts'
   $hostDir = Join-Path $hostsRoot $AppId
   if (-not (Test-Path -LiteralPath $hostDir)) {
     New-Item -ItemType Directory -Force -Path $hostDir | Out-Null
   }
   $hostScript = Join-Path $hostDir 'activity-host.ps1'
-  [void](Write-ActivityHostScript -ScriptPath $hostScript -GameName $GameName `
-      -DetectablePath $Activity.DetectablePath -DurationSeconds $DurationSeconds `
-      -EndsAtIso $endsAtIso -QuestName $QuestName)
+  $hostHta = Join-Path $hostDir 'activity-host.hta'
+  $hostFile = $hostScript
+  if ($srcName -eq 'mshta.exe') {
+    [void](Write-ActivityHostHta -ScriptPath $hostHta -GameName $GameName `
+        -DetectablePath $Activity.DetectablePath -DurationSeconds $DurationSeconds `
+        -EndsAtIso $endsAtIso -QuestName $QuestName -IsQueue:$IsQueue)
+    $hostFile = $hostHta
+  } else {
+    [void](Write-ActivityHostScript -ScriptPath $hostScript -GameName $GameName `
+        -DetectablePath $Activity.DetectablePath -DurationSeconds $DurationSeconds `
+        -EndsAtIso $endsAtIso -QuestName $QuestName)
+  }
 
-  # Launch the renamed host as a top-level process with its OWN console.
+  # Launch the renamed host as a top-level process with its OWN window.
   # UseShellExecute=true is required so we never attach to the Discord Games menu console.
   $p = $null
   try {
-    if ($srcName -eq 'powershell.exe' -or $srcName -eq 'pwsh.exe') {
+    if ($srcName -eq 'mshta.exe') {
+      # mshta takes the HTA path as its single argument; the renamed mshta.exe
+      # owns the GUI window, so Discord's foreground-window detection matches it.
+      $p = Start-Process -FilePath $Activity.FullPath `
+        -WorkingDirectory $Activity.WorkingDir `
+        -ArgumentList "`"$hostHta`"" `
+        -WindowStyle Normal `
+        -PassThru
+    } elseif ($srcName -eq 'powershell.exe' -or $srcName -eq 'pwsh.exe') {
       # Single-argument string (UseShellExecute) — quote the -File path ourselves
       $argLine = "-NoLogo -NoProfile -ExecutionPolicy Bypass -File `"$hostScript`""
       $p = Start-Process -FilePath $Activity.FullPath `
@@ -1949,14 +2202,14 @@ function Start-ActivityProcess {
         -PassThru
     }
   } catch {
-    throw "Failed to start activity process: $_. Host script: $hostScript"
+    throw "Failed to start activity process: $_. Host file: $hostFile"
   }
 
   Start-Sleep -Milliseconds 1500
   try { if ($p) { $null = $p.Refresh() } } catch {}
 
   if ($null -eq $p -or $p.HasExited) {
-    throw "Activity process exited immediately. Host script: $hostScript"
+    throw "Activity process exited immediately. Host file: $hostFile"
   }
 
   $record = [pscustomobject]@{
@@ -2028,6 +2281,7 @@ function Get-QuestTasks {
 function Get-QuestProgressValue {
   param($quest, [string]$taskName)
   $progress = $quest.user_status.progress
+  if (-not $progress) { $progress = $quest.userStatus.progress }
   if (-not $progress) { return 0 }
   if ($progress -is [System.Collections.IDictionary]) {
     if ($progress.Contains($taskName) -and $null -ne $progress[$taskName].value) {
@@ -2108,10 +2362,16 @@ function Get-QuestState {
 
   $enrolledAt  = $quest.user_status.enrolled_at
   if (-not $enrolledAt) { $enrolledAt = $quest.user_status.enrolledAt }
+  if (-not $enrolledAt) { $enrolledAt = $quest.userStatus.enrolled_at }
+  if (-not $enrolledAt) { $enrolledAt = $quest.userStatus.enrolledAt }
   $completedAt = $quest.user_status.completed_at
   if (-not $completedAt) { $completedAt = $quest.user_status.completedAt }
+  if (-not $completedAt) { $completedAt = $quest.userStatus.completed_at }
+  if (-not $completedAt) { $completedAt = $quest.userStatus.completedAt }
   $claimedAt   = $quest.user_status.claimed_at
   if (-not $claimedAt) { $claimedAt = $quest.user_status.claimedAt }
+  if (-not $claimedAt) { $claimedAt = $quest.userStatus.claimed_at }
+  if (-not $claimedAt) { $claimedAt = $quest.userStatus.claimedAt }
 
   $tasks = @(Get-QuestTasks $quest)
   $taskNames = @($tasks | ForEach-Object { $_.Name })
@@ -2218,16 +2478,96 @@ function Test-QuestsExportReady {
     if ($fi.Length -lt 20) { return $false }
     $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
-    $data = $raw | ConvertFrom-Json
-    if ($null -eq $data) { return $false }
-    if ($data -is [System.Array]) { return $data.Count -gt 0 }
-    if ($data.PSObject.Properties.Name -contains 'quests') {
-      return @($data.quests).Count -gt 0
-    }
-    return $false
+    return (Test-QuestsExportJson -Raw $raw)
   } catch {
     return $false
   }
+}
+
+function Test-QuestsExportJson {
+  <#
+    Validates a raw JSON string looks like a Discord quests/@me response.
+    Accepts either { "quests": [...] } or a bare [ ... ] array.
+    Returns $true if it parses and contains at least one quest.
+  #>
+  param([Parameter(Mandatory)][string]$Raw)
+
+  if ([string]::IsNullOrWhiteSpace($Raw)) { return $false }
+  if ($Raw.Length -lt 20) { return $false }
+  try {
+    $data = $Raw | ConvertFrom-Json
+  } catch {
+    return $false
+  }
+  if ($null -eq $data) { return $false }
+  if ($data -is [System.Array]) { return $data.Count -gt 0 }
+  if ($data.PSObject.Properties.Name -contains 'quests') {
+    return @($data.quests).Count -gt 0
+  }
+  return $false
+}
+
+function Import-QuestsFromClipboard {
+  <#
+    Read JSON from the clipboard, validate it as a quests/@me export,
+    back up the existing Your_Quests.json, and save the new content.
+    Returns $true on success, $false on failure (with user-facing messages).
+  #>
+  param([string]$Path = $QuestsFile)
+
+  $raw = $null
+  try {
+    $raw = Get-Clipboard -Raw -ErrorAction Stop
+  } catch {
+    Write-Err2 "Could not read clipboard: $_"
+    Write-Info 'Copy the quests JSON to your clipboard first, then retry.'
+    return $false
+  }
+
+  if ([string]::IsNullOrWhiteSpace($raw)) {
+    Write-Warn2 'Clipboard is empty.'
+    Write-Info 'Run the console snippet in Discord first to copy quest data to your clipboard.'
+    return $false
+  }
+
+  if (-not (Test-QuestsExportJson -Raw $raw)) {
+    Write-Warn2 'Clipboard does not contain a valid quests/@me export.'
+    Write-Info 'Expected JSON with a "quests" array (or a bare array of quest objects).'
+    Write-Info 'Run the console snippet in Discord, then retry.'
+    return $false
+  }
+
+  # Back up existing file before overwriting
+  if (Test-Path -LiteralPath $Path) {
+    $bak = [IO.Path]::ChangeExtension($Path, '.json.bak')
+    try {
+      Copy-Item -LiteralPath $Path -Destination $bak -Force -ErrorAction Stop
+    } catch {
+      # Non-fatal — best-effort backup
+    }
+  }
+
+  try {
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    Set-Content -LiteralPath $Path -Value $raw -Encoding UTF8 -NoNewline -ErrorAction Stop
+  } catch {
+    Write-Err2 "Failed to write $Path : $_"
+    return $false
+  }
+
+  # Count quests for confirmation
+  $count = 0
+  try {
+    $data = $raw | ConvertFrom-Json
+    if ($data -is [System.Array]) { $count = $data.Count }
+    elseif ($data.PSObject.Properties.Name -contains 'quests') { $count = @($data.quests).Count }
+  } catch {}
+
+  Write-Ok ("Imported {0} quest(s) from clipboard -> {1}" -f $count, (Split-Path -Leaf $Path))
+  return $true
 }
 
 function Get-AllQuestStatesFromExport {
@@ -2371,14 +2711,13 @@ function Show-QuestList {
   if (-not (Test-Path -LiteralPath $Path)) {
     Write-Err2 "Quests file not found: $Path"
     Write-Host ''
-    Write-Info 'How to export (no token needed):'
-    Write-Host '  1. Open Discord desktop app' -ForegroundColor DarkGray
-    Write-Host '  2. Ctrl+Shift+I  -> Network tab' -ForegroundColor DarkGray
-    Write-Host '  3. Filter for: quests/@me' -ForegroundColor DarkGray
-    Write-Host '  4. Open Quests / refresh so the request appears' -ForegroundColor DarkGray
-    Write-Host '  5. Click the request -> Response -> copy JSON' -ForegroundColor DarkGray
-    Write-Host "  6. Save as: $Path" -ForegroundColor DarkGray
-    Write-Host '  7. Re-run / use menu option 2' -ForegroundColor DarkGray
+    Write-Info 'How to get quest data (no token needed):'
+    Write-Host '  1. In Discord, press Ctrl+Shift+I -> Network tab' -ForegroundColor DarkGray
+    Write-Host '  2. Filter: quests/@me' -ForegroundColor DarkGray
+    Write-Host '  3. Click the Quests tab / refresh until the request appears' -ForegroundColor DarkGray
+    Write-Host '  4. Click the request -> Response tab -> copy all JSON' -ForegroundColor DarkGray
+    Write-Host "  5. Save as: $Path" -ForegroundColor DarkGray
+    Write-Host '     (or copy the JSON and use menu [7] Import from clipboard)' -ForegroundColor DarkGray
     return
   }
 
@@ -2395,9 +2734,9 @@ function Show-QuestList {
 
   if ($rows.Count -eq 0) {
     if (-not (Test-QuestsExportReady -Path $Path)) {
-      Write-Warn2 'Your_Quests.json is empty (placeholder). Export quests/@me from Discord (menu [6]).'
+      Write-Warn2 'Your_Quests.json is empty (placeholder). Import quests/@me from Discord (menu [6] or [7]).'
     } else {
-      Write-Warn2 'No quests found. Re-export quests/@me into Your_Quests.json.'
+      Write-Warn2 'No quests found. Re-import quests/@me into Your_Quests.json (menu [7]).'
     }
     return
   }
@@ -2531,7 +2870,7 @@ function Show-QuestList {
     Write-Host ''
   }
 
-  Write-Info 'Refresh tip: re-export quests/@me and overwrite Your_Quests.json anytime.'
+  Write-Info 'Refresh tip: re-import quests/@me via menu [7] (or [6] for help) anytime.'
   Write-Info "Desktop index file: $QuestsDesktopCache"
   return $filtered
 }
@@ -2657,7 +2996,8 @@ function Start-GameActivitySilent {
     [Parameter(Mandatory)][int]$DurationSeconds,
     [string]$QuestId = '',
     [string]$QuestName = '',
-    [string]$QuestApp = ''
+    [string]$QuestApp = '',
+    [switch]$IsQueue
   )
 
   if (Write-ActivityBusyMessage) {
@@ -2695,7 +3035,7 @@ function Start-GameActivitySilent {
   }
 
   $record = Start-ActivityProcess -Activity $activity -GameName $selectedApp.name -AppId $selectedApp.id `
-    -DurationSeconds $DurationSeconds -QuestId $QuestId -QuestName $QuestName -QuestApp $QuestApp
+    -DurationSeconds $DurationSeconds -QuestId $QuestId -QuestName $QuestName -QuestApp $QuestApp -IsQueue:$IsQueue
 
   return $record
 }
@@ -2707,13 +3047,16 @@ function Wait-ActivityProcessExit {
       $true  - process ran to (near) scheduled end / success
       $false - stopped early (window closed / forced stop)
       'detach' - user asked to return to menu; activity KEPT RUNNING
+      'skip'  - (queue mode) skip current quest; activity stopped, NOT marked complete
+      'stop'  - (queue mode) exit entire queue; activity stopped, NOT marked complete
   #>
   param(
     [Parameter(Mandatory)][int]$ProcessId,
     [int]$TimeoutSeconds = 0,
     [datetime]$EndsAt = [datetime]::MinValue,
     [switch]$ShowCountdown,
-    [switch]$AllowDetach
+    [switch]$AllowDetach,
+    [switch]$AllowQueueControl
   )
 
   $hardDeadline = if ($TimeoutSeconds -gt 0) {
@@ -2732,7 +3075,7 @@ function Wait-ActivityProcessExit {
   # Treat Ctrl+C as a normal key so it does not kill this script / the activity.
   $prevTreatCtrlC = $false
   $ctrlCArmed = $false
-  if ($AllowDetach) {
+  if ($AllowDetach -or $AllowQueueControl) {
     try {
       $prevTreatCtrlC = [Console]::TreatControlCAsInput
       [Console]::TreatControlCAsInput = $true
@@ -2757,6 +3100,16 @@ function Wait-ActivityProcessExit {
         return $true
       }
 
+      # Queue control: poll signal files from HTA buttons (Skip quest / Exit queue)
+      if ($AllowQueueControl) {
+        $sig = Get-QueueSignal
+        if ($sig) {
+          if ($ShowCountdown) { Write-Host '' }
+          try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+          return $sig  # 'skip' or 'stop'
+        }
+      }
+
       # Detach: Enter / B / Esc / Ctrl+C returns to menu WITHOUT stopping the activity.
       if ($AllowDetach) {
         try {
@@ -2766,6 +3119,7 @@ function Wait-ActivityProcessExit {
               ($key.Key -eq 'Enter') -or
               ($key.Key -eq 'Escape') -or
               ($key.Key -eq 'Backspace') -or
+              ($key.Key -eq 'LeftArrow') -or
               ($key.KeyChar -eq 'b') -or ($key.KeyChar -eq 'B') -or
               ($key.KeyChar -eq 'q') -or ($key.KeyChar -eq 'Q') -or
               # Ctrl+C as input: either Control+C key chord or char 3
@@ -2783,6 +3137,30 @@ function Wait-ActivityProcessExit {
         } catch {}
       }
 
+      # Queue keyboard controls: S = skip, Q/Esc/B = exit queue
+      if ($AllowQueueControl) {
+        try {
+          while ([Console]::KeyAvailable) {
+            $key = [Console]::ReadKey($true)
+            $ch = $key.KeyChar
+            if ($ch -eq 's' -or $ch -eq 'S') {
+              if ($ShowCountdown) { Write-Host '' }
+              try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+              return 'skip'
+            }
+            if ($ch -eq 'q' -or $ch -eq 'Q' -or $key.Key -eq 'Escape' -or $key.Key -eq 'Backspace' -or
+                $key.Key -eq 'LeftArrow' -or
+                $ch -eq 'b' -or $ch -eq 'B' -or
+                (($key.Modifiers -band [ConsoleModifiers]::Control) -and ($key.Key -eq 'C')) -or
+                $ch -eq [char]3) {
+              if ($ShowCountdown) { Write-Host '' }
+              try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+              return 'stop'
+            }
+          }
+        } catch {}
+      }
+
       if ($ShowCountdown -and $endLocal) {
         $left = [int][Math]::Ceiling(($endLocal - (Get-Date)).TotalSeconds)
         if ($left -lt 0) { $left = 0 }
@@ -2791,7 +3169,7 @@ function Wait-ActivityProcessExit {
         if ($TimeoutSeconds -gt 0) {
           $pct = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round((($TimeoutSeconds - $left) / [double]$TimeoutSeconds) * 100)))
         }
-        $hint = if ($AllowDetach) { '  Enter/B menu' } else { '' }
+        $hint = if ($AllowQueueControl) { '  S=skip  Q/Left=exit' } elseif ($AllowDetach) { '  Enter/B/Left menu' } else { '' }
         # Live single-line countdown (overwrite same line)
         Write-Host ("  {0,-10} left   ends {1}   {2,3}%  {3}   " -f (Format-SecondsShort $left), $eta, $pct, $hint) -NoNewline
         Write-Host "`r" -NoNewline
@@ -3029,6 +3407,9 @@ function Invoke-GameActivityFlow {
         [void](Remove-GameActivityFiles -GameName $record.Game -FullPath $record.FullPath -GameRoot $record.GameRoot)
         Start-Sleep -Milliseconds 800
       } else {
+        # Stopped early (window closed / forced) — kill the background timer so it
+        # doesn't wake up later and mark this quest complete.
+        Stop-ActivityTimers
         Write-Warn2 'Stopped early — quest was NOT marked complete locally.'
         Start-Sleep -Milliseconds 800
       }
@@ -3070,6 +3451,60 @@ function Show-PlayableQuestSummary {
     Write-Host ("  [{0,2}] {1}  [{2}]  need ~{3}  ({4})" -f $i, $q.Name, $q.App, $left, $badge)
     $i++
   }
+}
+
+function Format-PlayableQuestSummary {
+  <#
+    Same layout as Show-PlayableQuestSummary but returns an array of strings
+    (for embedding in a menu Title via Select-FromMenuOptions).
+  #>
+  param([object[]]$Quests)
+  $lines = @()
+  $i = 1
+  foreach ($q in $Quests) {
+    $left = if ($q.Target -gt 0) {
+      Format-SecondsShort ([Math]::Max(0, [int]$q.Target - [int]$q.Progress))
+    } else { '?' }
+    $badge = if ($q.Status -eq 'enrolled') { 'ENROLLED' } else { ([string]$q.Status).ToUpperInvariant() }
+    $lines += ("  [{0,2}] {1}  [{2}]  need ~{3}  ({4})" -f $i, $q.Name, $q.App, $left, $badge)
+    $i++
+  }
+  return $lines
+}
+
+function Confirm-MenuAction {
+  <#
+    Consistent confirm/cancel picker used in place of Y/n typed prompts.
+    Renders an optional summary (string array) above the title, then a
+    two-option menu: Confirm / Cancel. Returns $true for confirm, $false
+    for cancel (including Left/B/Esc). Matches the app-wide arrow-key navigation
+    pattern (Up/Down or W/S, Enter, Left/B/Esc back).
+  #>
+  param(
+    [string]$Title,
+    [string[]]$Summary = @(),
+    [string]$ConfirmLabel = 'Confirm',
+    [string]$CancelLabel = 'Cancel',
+    [ConsoleColor]$ConfirmColor = 'Green',
+    [ConsoleColor]$CancelColor = 'DarkGray'
+  )
+
+  # Build a multi-line title: summary lines first, blank line, then the title.
+  $titleLines = @()
+  foreach ($s in $Summary) { $titleLines += $s }
+  if ($titleLines.Count -gt 0) { $titleLines += '' }
+  $titleLines += $Title
+  $title = $titleLines -join "`n"
+
+  $options = @(
+    [pscustomobject]@{ Key = '1'; Label = $ConfirmLabel; Color = $ConfirmColor; Enabled = $true; Value = 'confirm' }
+    [pscustomobject]@{ Key = '0'; Label = $CancelLabel; Color = $CancelColor; Enabled = $true; Value = 'cancel' }
+  )
+
+  $choice = Select-FromMenuOptions -Options $options -Title $title `
+    -Footer 'Up/Down or W/S  |  Enter select  |  Left / B / Esc cancel' -AllowBack
+
+  return ($null -ne $choice -and $choice -eq 'confirm')
 }
 
 function Select-QuestQueueSubset {
@@ -3136,21 +3571,30 @@ function Invoke-QuestPlayQueue {
   if ($MinGapSeconds -lt 0) { $MinGapSeconds = 0 }
   if ($MaxGapSeconds -lt $MinGapSeconds) { $MaxGapSeconds = $MinGapSeconds }
 
+  # Clear any stale queue signals from a previous run
+  Clear-QueueSignals
+
   Write-Host ''
   Write-Ok ("Queue: {0} PLAY quest(s)" -f $Queue.Count)
   Write-Info ("Between quests: random gap {0} - {1}" -f (Format-SecondsShort $MinGapSeconds), (Format-SecondsShort $MaxGapSeconds))
   Write-Info 'Each quest runs for (target remaining + random 30s-3m), then waits for exit before the next.'
-  Write-Host '  Leave this window open during the queue. Closing it cancels the queue (activity may keep running).' -ForegroundColor DarkGray
+  Write-Host '  Controls during a quest: S = skip quest  |  Q / Esc / Left / B = exit queue' -ForegroundColor DarkGray
+  Write-Host '  Or use the Skip / Exit buttons in the activity window.' -ForegroundColor DarkGray
   Write-Host ''
 
+  $queueStopped = $false
   $i = 0
   foreach ($q in $Queue) {
+    if ($queueStopped) { break }
     $i++
     # Skip if already completed locally since queue was built
     if (Test-IsLocallyCompletedQuest -QuestId ([string]$q.Id)) {
       Write-Info ("[{0}/{1}] Skip (already complete): {2}" -f $i, $Queue.Count, $q.Name)
       continue
     }
+
+    # Clear per-quest signals before starting
+    Clear-QueueSignals
 
     $plan = Get-QuestDurationWithJitter -TargetSeconds ([int]$q.Target) -ProgressSeconds ([int]$q.Progress)
 
@@ -3164,7 +3608,7 @@ function Invoke-QuestPlayQueue {
     $record = $null
     try {
       $record = Start-GameActivitySilent -GameQuery $q.App -DurationSeconds $plan.TotalSeconds `
-        -QuestId ([string]$q.Id) -QuestName ([string]$q.Name) -QuestApp ([string]$q.App)
+        -QuestId ([string]$q.Id) -QuestName ([string]$q.Name) -QuestApp ([string]$q.App) -IsQueue
     } catch {
       Write-Err2 "Failed to start: $_"
       continue
@@ -3184,29 +3628,78 @@ function Invoke-QuestPlayQueue {
     Write-Host ("  PID   : {0}" -f $record.Pid)
     Write-Host ("  Ends  : {0}" -f $endAt.ToLocalTime().ToString('HH:mm:ss'))
     Write-Host ''
-    Write-Host '  Queue stays on this step until the activity finishes.' -ForegroundColor DarkGray
+    Write-Host '  S = skip quest  |  Q / Esc / Left / B = exit queue  |  or use activity window buttons' -ForegroundColor DarkGray
     Write-Host ''
 
-    $ok = Wait-ActivityProcessExit -ProcessId ([int]$record.Pid) `
-      -TimeoutSeconds ([int]$plan.TotalSeconds) -EndsAt $endAt -ShowCountdown
-    if ($ok -eq $true) {
+    $result = Wait-ActivityProcessExit -ProcessId ([int]$record.Pid) `
+      -TimeoutSeconds ([int]$plan.TotalSeconds) -EndsAt $endAt -ShowCountdown -AllowQueueControl
+
+    if ($result -eq 'stop') {
+      # Exit queue: stop activity, do NOT mark complete, exit entirely
+      Stop-ActivityProcesses -Quiet
+      Clear-QueueSignals
+      Write-Host ''
+      Write-Warn2 "Queue stopped: $($q.Name) (not marked complete)"
+      $queueStopped = $true
+      break
+    }
+
+    if ($result -eq 'skip') {
+      # Skip quest: stop activity, do NOT mark complete, advance to next
+      Stop-ActivityProcesses -Quiet
+      Clear-QueueSignals
+      Write-Host ''
+      Write-Warn2 "Skipped: $($q.Name) (not marked complete)"
+      # Continue to gap + next quest
+    } elseif ($result -eq $true) {
       Write-Host ''
       Write-Ok "Finished: $($q.Name)"
       [void](Add-LocalCompletedQuest -QuestId ([string]$q.Id) -Name ([string]$q.Name) -App ([string]$q.App) -Source 'queue-complete')
       [void](Remove-GameActivityFiles -GameName $record.Game -FullPath $record.FullPath -GameRoot $record.GameRoot)
     } else {
+      # $false — stopped early (window closed / forced), not a queue skip/stop
+      # Kill the background timer so it doesn't wake up later and mark this quest complete.
+      Stop-ActivityTimers
       Write-Host ''
-      Write-Warn2 "Stopped early: $($q.Name)"
+      Write-Warn2 "Stopped early: $($q.Name) (not marked complete)"
     }
 
-    if ($i -lt $Queue.Count) {
+    # Gap between quests (skip if this was the last quest or queue was stopped)
+    if (-not $queueStopped -and $i -lt $Queue.Count) {
       $gap = Get-Random -Minimum $MinGapSeconds -Maximum ($MaxGapSeconds + 1)
       $resumeAt = (Get-Date).AddSeconds($gap)
       Write-Host ''
       Write-Host ("  Next in {0} (at {1})" -f (Format-SecondsShort $gap), $resumeAt.ToString('HH:mm:ss')) -ForegroundColor DarkGray
+      Write-Host '  S = skip gap  |  Q / Esc / Left / B = exit queue' -ForegroundColor DarkGray
 
+      # Poll for skip/stop signals during the gap too
       $gapEnd = (Get-Date).AddSeconds($gap)
+      $gapStopped = $false
       while ((Get-Date) -lt $gapEnd) {
+        # Check signal files (from HTA buttons — though activity window is gone, stale signals)
+        $sig = Get-QueueSignal
+        if ($sig -eq 'stop') { $gapStopped = $true; break }
+        if ($sig -eq 'skip') { Clear-QueueSignals; break }
+
+        # Keyboard controls
+        try {
+          if ([Console]::KeyAvailable) {
+            $key = [Console]::ReadKey($true)
+            $ch = $key.KeyChar
+            if ($ch -eq 's' -or $ch -eq 'S') {
+              try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+              break  # skip gap, proceed to next quest
+            }
+            if ($ch -eq 'q' -or $ch -eq 'Q' -or $key.Key -eq 'Escape' -or $key.Key -eq 'Backspace' -or
+                $key.Key -eq 'LeftArrow' -or
+                $ch -eq 'b' -or $ch -eq 'B') {
+              try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+              $gapStopped = $true
+              break
+            }
+          }
+        } catch {}
+
         $left = [int][Math]::Ceiling(($gapEnd - (Get-Date)).TotalSeconds)
         if ($left -lt 0) { break }
         Write-Host ("  Gap: {0,-10}   " -f (Format-SecondsShort $left)) -NoNewline
@@ -3214,15 +3707,27 @@ function Invoke-QuestPlayQueue {
         Start-Sleep -Seconds ([Math]::Min(5, [Math]::Max(1, $left)))
       }
       Write-Host ''
+      Clear-QueueSignals
+      if ($gapStopped) {
+        Write-Host ''
+        Write-Warn2 'Queue stopped during gap.'
+        $queueStopped = $true
+        break
+      }
     }
   }
 
+  Clear-QueueSignals
   Clear-UiScreen
   Write-Host 'Queue finished' -ForegroundColor Magenta
   Write-Host ''
-  Write-Ok 'All selected quests processed.'
+  if ($queueStopped) {
+    Write-Warn2 'Queue was stopped early. Skipped quests were NOT marked complete.'
+  } else {
+    Write-Ok 'All selected quests processed.'
+  }
   Write-Host '  Claim rewards in Discord if ready.' -ForegroundColor Gray
-  Write-Host '  Re-export Your_Quests.json when you want Discord truth again.' -ForegroundColor Gray
+  Write-Host '  Re-import Your_Quests.json (menu [7]) when you want Discord truth again.' -ForegroundColor Gray
   Write-Host ''
 }
 
@@ -3292,13 +3797,13 @@ function Select-PlayableQuestsMulti {
       }
 
       Write-MultiLine -Y $y -Text '' ; $y++
-      Write-MultiLine -Y $y -Text 'Space toggle  |  A all  |  N none  |  Enter continue  |  B / Esc back' -Fg DarkGray
+      Write-MultiLine -Y $y -Text 'Space toggle  |  A all  |  N none  |  Enter continue  |  Left / B / Esc back' -Fg DarkGray
 
       $key = [Console]::ReadKey($true)
       switch ($key.Key) {
         'UpArrow'   { $idx = ($idx - 1 + $Playable.Count) % $Playable.Count }
         'DownArrow' { $idx = ($idx + 1) % $Playable.Count }
-        'LeftArrow' { $idx = ($idx - 1 + $Playable.Count) % $Playable.Count }
+        'LeftArrow' { return $null }
         'RightArrow'{ $idx = ($idx + 1) % $Playable.Count }
         'Spacebar'  { $checked[$idx] = -not $checked[$idx] }
         'Enter' {
@@ -3417,7 +3922,7 @@ function Invoke-QuestPlayPicker {
   )
 
   $action = Select-FromMenuOptions -Options $actionOptions -Title $actionTitle `
-    -Footer 'Up/Down or W/S  |  Enter select  |  B / Esc back' -AllowBack
+    -Footer 'Up/Down or W/S  |  Enter select  |  Left / B / Esc back' -AllowBack
 
   if ($null -eq $action -or $action -eq 'back') {
     # Return to selection rather than main menu — re-enter picker
@@ -3426,15 +3931,10 @@ function Invoke-QuestPlayPicker {
   }
 
   if ($action -eq 'mark') {
-    Clear-UiScreen
-    Write-Host 'Mark completed' -ForegroundColor Magenta
-    Write-Host ''
-    Write-Host '  Hide from [1] locally (does not claim on Discord):' -ForegroundColor Yellow
-    Write-Host ''
-    Show-PlayableQuestSummary -Quests $selected
-    Write-Host ''
-    $confirm = Read-UserText -Prompt "Confirm? [y/N, $(Get-BackHint -Short) = cancel]" -AllowBack
-    if ((Test-UserBackedOut $confirm) -or [string]$confirm -notmatch '^[yY]') {
+    $summary = @('Hide from [1] locally (does not claim on Discord):', '') + (Format-PlayableQuestSummary -Quests $selected)
+    $confirm = Confirm-MenuAction -Title 'Mark completed' -Summary $summary `
+      -ConfirmLabel 'Mark completed' -CancelLabel 'Cancel' -ConfirmColor 'Yellow'
+    if (-not $confirm) {
       Write-Info 'Cancelled — nothing was hidden.'
       return
     }
@@ -3480,15 +3980,10 @@ function Invoke-QuestPlayPicker {
     return
   }
 
-  Clear-UiScreen
-  Write-Host 'Start queue' -ForegroundColor Magenta
-  Write-Host ''
-  Write-Host ("  {0} quests, random 3-7 min gaps between them" -f $selected.Count)
-  Write-Host ''
-  Show-PlayableQuestSummary -Quests $selected
-  Write-Host ''
-  $confirm = Read-UserText -Prompt "Start this queue? [Y/n, $(Get-BackHint -Short) = cancel]" -AllowBack
-  if ((Test-UserBackedOut $confirm) -or [string]$confirm -match '^[nN]') {
+  $summary = @(("  {0} quests, random 3-7 min gaps between them" -f $selected.Count), '') + (Format-PlayableQuestSummary -Quests $selected)
+  $confirm = Confirm-MenuAction -Title 'Start queue' -Summary $summary `
+    -ConfirmLabel 'Start queue' -CancelLabel 'Cancel' -ConfirmColor 'Green'
+  if (-not $confirm) {
     Write-Info 'Cancelled.'
     return
   }
@@ -3497,32 +3992,48 @@ function Invoke-QuestPlayPicker {
 
 function Show-QuestsHelp {
   Write-Host ''
-  Write-Info 'How to update Your_Quests.json (safe, no token):'
-  Write-Host '  1. Open Discord desktop' -ForegroundColor DarkGray
-  Write-Host '  2. Press Ctrl+Shift+I  -> Network' -ForegroundColor DarkGray
-  Write-Host '  3. Filter: quests/@me' -ForegroundColor DarkGray
-  Write-Host '  4. Open Quests tab / refresh until the request appears' -ForegroundColor DarkGray
-  Write-Host '  5. Click request -> Response -> Copy all JSON' -ForegroundColor DarkGray
-  Write-Host "  6. Paste into: $QuestsFile" -ForegroundColor DarkGray
+  Write-Info 'Update Your_Quests.json — copy the response from Discord DevTools:'
+  Write-Host ''
+  Write-Host '  1. Open Discord desktop, press Ctrl+Shift+I -> Network tab' -ForegroundColor DarkGray
+  Write-Host '  2. In the filter box, type:  quests/@me' -ForegroundColor DarkGray
+  Write-Host '  3. Click the Quests tab in Discord (or refresh) until the request appears' -ForegroundColor DarkGray
+  Write-Host '  4. Click the request -> Response tab -> copy all the JSON' -ForegroundColor DarkGray
+  Write-Host '     (the JSON starts with {"quests":[...})' -ForegroundColor DarkGray
+  Write-Host "  5. Either paste into: $QuestsFile" -ForegroundColor DarkGray
+  Write-Host '     or use menu [7] Import from clipboard (recommended)' -ForegroundColor DarkGray
+  Write-Host ''
+  Write-Host '  This is passive — you are reading a request Discord already made.' -ForegroundColor DarkGray
+  Write-Host '  No token handling, no API calls from your side.' -ForegroundColor DarkGray
   Write-Host ''
   Write-Host "Quests file: $QuestsFile" -ForegroundColor Cyan
   if (Test-QuestsExportReady -Path $QuestsFile) {
     $fi = Get-Item $QuestsFile
     Write-Ok ("Ready ({0:N0} KB, updated {1})" -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
   } elseif (Test-Path -LiteralPath $QuestsFile) {
-    Write-Warn2 'Placeholder only — paste a real Discord quests/@me export into this file.'
+    Write-Warn2 'Placeholder only — import a real Discord quests/@me export (Method A or B above).'
   } else {
-    Write-Warn2 'Your_Quests.json not found yet (will be created on next run).'
+    Write-Warn2 'Your_Quests.json not found yet (will be created on import).'
   }
   Write-Host ''
-  $back = Get-BackHint -Short
-  $open = Read-UserText -Prompt "Open folder in Explorer? [Y/n, $back = skip]" -AllowBack
-  # Esc / B / n → skip opening folder and return
-  if ((Test-UserBackedOut $open) -or [string]$open -match '^[nN]') {
-    return
-  }
-  # Enter alone or Y → open Explorer
-  if ([string]::IsNullOrWhiteSpace([string]$open) -or [string]$open -match '^[yY]') {
+
+  $actionOptions = @(
+    [pscustomobject]@{ Key = '1'; Label = 'Import from clipboard now'; Color = 'Green'; Enabled = $true; Value = 'import' }
+    [pscustomobject]@{ Key = '2'; Label = 'Open folder in Explorer'; Color = 'Cyan'; Enabled = $true; Value = 'open' }
+    [pscustomobject]@{ Key = '0'; Label = 'Back'; Color = 'DarkGray'; Enabled = $true; Value = 'back' }
+  )
+  $action = Select-FromMenuOptions -Options $actionOptions -Title 'What do you want to do?' `
+    -Footer 'Up/Down or W/S  |  Enter select  |  Left / B / Esc back' -AllowBack
+
+  if ($null -eq $action -or $action -eq 'back') { return }
+  if ($action -eq 'import') {
+    Write-Host ''
+    $ok = Import-QuestsFromClipboard
+    if ($ok) {
+      Write-Host ''
+      Write-Info 'Quest list refreshed. Use menu [1] to start quest games, or [2] to browse.'
+    }
+    Wait-ForUserContinue
+  } elseif ($action -eq 'open') {
     Start-Process explorer.exe $scriptBase
   }
 }
@@ -3602,7 +4113,7 @@ function Show-Credits {
     )
 
     $choice = Select-FromMenuOptions -Options $options -TitleScript $titleScript `
-      -Footer 'Up/Down or W/S  |  Enter open  |  B / Esc back' `
+      -Footer 'Up/Down or W/S  |  Enter open  |  Left / B / Esc back' `
       -SelectedIndex $selected -AllowBack
 
     if ($null -eq $choice -or $choice -eq 'back') {
@@ -3643,7 +4154,7 @@ function Invoke-InteractiveMenu {
         $age = (Get-Date) - (Get-Item $QuestsFile).LastWriteTime
         $questNote = ("updated {0:N0} min ago" -f $age.TotalMinutes)
       } elseif (Test-Path -LiteralPath $QuestsFile) {
-        $questNote = 'empty placeholder — paste Discord export (menu [6])'
+        $questNote = 'empty placeholder — import Discord export (menu [6] or [7])'
       } else {
         $questNote = 'missing — import from Discord Network export'
       }
@@ -3692,8 +4203,9 @@ function Invoke-InteractiveMenu {
         [pscustomobject]@{ Key = '4'; Label = $freeLabel; Color = 'DarkGray'; Enabled = (-not [bool]$a.Running); Value = '4' }
         [pscustomobject]@{ Key = '5'; Label = 'Search games only (no launch)'; Color = 'DarkGray'; Enabled = $true; Value = '5' }
         [pscustomobject]@{ Key = '6'; Label = 'How to update Your_Quests.json'; Color = 'White'; Enabled = $true; Value = '6' }
-        [pscustomobject]@{ Key = '7'; Label = 'Open tool folder'; Color = 'White'; Enabled = $true; Value = '7' }
-        [pscustomobject]@{ Key = '8'; Label = 'Credits / thanks'; Color = 'Magenta'; Enabled = $true; Value = '8' }
+        [pscustomobject]@{ Key = '7'; Label = 'Import quests from clipboard'; Color = 'Green'; Enabled = $true; Value = '7' }
+        [pscustomobject]@{ Key = '8'; Label = 'Open tool folder'; Color = 'White'; Enabled = $true; Value = '8' }
+        [pscustomobject]@{ Key = '9'; Label = 'Credits / thanks'; Color = 'Magenta'; Enabled = $true; Value = '9' }
         [pscustomobject]@{ Key = '0'; Label = 'Exit'; Color = 'DarkGray'; Enabled = $true; Value = '0' }
       )
     }
@@ -3782,13 +4294,29 @@ function Invoke-InteractiveMenu {
         }
       }
       '^6$' {
-        # Help screen already pauses on Open folder? (Y/n/B/Esc) — no second "press any key"
+        # Help screen has its own menu (Import/Open folder/Back) — no second "press any key"
         Show-QuestsHelp
       }
       '^7$' {
-        Start-Process explorer.exe $scriptBase
+        # Import quests from clipboard — quick path, no help screen needed
+        Write-Host ''
+        Write-Info 'Import quests from clipboard:'
+        Write-Host '  In Discord: Ctrl+Shift+I -> Network tab -> filter: quests/@me' -ForegroundColor DarkGray
+        Write-Host '  Click the request -> Response tab -> copy all JSON' -ForegroundColor DarkGray
+        Write-Host '  (the JSON starts with {"quests":[...})' -ForegroundColor DarkGray
+        Write-Host '  Then press Enter here to read your clipboard.' -ForegroundColor DarkGray
+        Write-Host ''
+        $ok = Import-QuestsFromClipboard
+        if ($ok) {
+          Write-Host ''
+          Write-Info 'Quest list refreshed. Use menu [1] to start quest games, or [2] to browse.'
+        }
+        Wait-ForUserContinue
       }
       '^8$' {
+        Start-Process explorer.exe $scriptBase
+      }
+      '^9$' {
         # Sub-menu returns itself when user chooses Back / Esc
         Show-Credits
       }

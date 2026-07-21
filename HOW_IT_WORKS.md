@@ -52,7 +52,7 @@ Games/               # temporary renamed host binaries (gitignored)
 | `data\quests.desktop.json` | Slim desktop-relevant index rebuilt when export changes |
 | `data\quests.completed.json` | Local “hide from [1]” after full run or manual mark |
 | `data\.active.json` / `.timers.json` / `.hosts\` | Live process + countdown host scripts |
-| `Games\<Game>\<detectable-path>` | Renamed `powershell.exe` so Discord matches the exe path suffix |
+| `Games\<Game>\<detectable-path>` | Renamed `mshta.exe` (preferred) so Discord matches the exe path suffix and the renamed process owns the foreground GUI window |
 
 First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests": [] }` placeholder if missing. Never overwrites a real export.
 
@@ -66,8 +66,8 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 3. The tool:
    - Resolves a game (from quest app name or free-text search)
    - Prefers shipping/client binaries over launchers / anti-cheat stubs
-   - Copies `powershell.exe` to `Games\<GameName>\<suffix>`
-   - Launches that process with a live countdown host (`data\.hosts\<AppId>\activity-host.ps1`)
+   - Copies `mshta.exe` (preferred; falls back to `powershell.exe` / `cmd.exe`) to `Games\<GameName>\<suffix>`
+   - Launches that process with a live countdown host (`data\.hosts\<AppId>\activity-host.hta` for mshta, `activity-host.ps1` for powershell/cmd)
 4. Optional duration timer force-stops the process when time is up.
 5. After a **full timed run**, `Games\<GameName>\` is deleted (recreated cheaply next time). Early stop leaves the stub.
 
@@ -120,6 +120,16 @@ Marking complete only affects **local** menu hiding until export is refreshed. R
 4. Idle random **3–7 minutes**  
 5. Next quest  
 
+**Queue controls** (during a quest and during gaps):
+
+| Action | Keyboard | Activity window button |
+|--------|----------|------------------------|
+| Skip current quest (advance to next) | `S` | Skip quest |
+| Exit entire queue | `Q` / `Esc` / `Left` / `B` | Exit queue |
+| End activity only | — | End activity |
+
+Skipped and stopped quests are **never** marked complete locally. HTA buttons write signal files (`data\.queue\skip.flag` / `stop.flag`) that the queue loop polls.
+
 Queue is driven by the open PowerShell session — close the window to cancel the queue (in-flight activity may continue until timer/stop).
 
 Single-quest wait can **detach** (Enter / B / Esc): return to menu; activity + timer keep running.
@@ -168,7 +178,7 @@ Useful params: `-GamesRoot`, `-QuestsFile`, `-ExeName`, `-MaxResults`, `-Menu`, 
 | PowerShell 7 (`pwsh`) | Preferred when on PATH / Program Files |
 | Windows PowerShell 5.1 | Fallback from `Launch.cmd` |
 
-Activity **host binary** is intentionally Windows PowerShell (`powershell.exe` renamed under `Games\`) so Discord sees a stable detectable path with a real console. UI timers may call `pwsh` when available.
+Activity **host binary** is `mshta.exe` (renamed under `Games\`) so the renamed process owns a real GUI window — Discord's foreground-window detection matches it even when Windows Terminal is the default console host. Falls back to `powershell.exe` (own console) or `cmd.exe` if `mshta.exe` is unavailable. UI timers always call `pwsh`/Windows PowerShell hidden.
 
 ---
 
@@ -207,8 +217,8 @@ Recommended share: private git clone or zip **without** a filled export. Each us
 | Symptom | Likely cause |
 |---------|----------------|
 | Empty [1] | Not enrolled; export stale; local completed store; no PLAY desktop tasks |
-| Immediate host exit | Detectable path wrong; shell blocked; host script path issues |
-| Status never appears | Activity Privacy off; Discord not restarted; non-matching exe suffix |
+| Immediate host exit | Detectable path wrong; shell blocked; host file path issues |
+| Status never appears | Activity Privacy off; Discord not restarted; non-matching exe suffix; Windows Terminal stealing foreground from console hosts (mshta host fixes this) |
 | Queue stuck mid | User closed main window; activity still timed separately |
 | Stale desktop index | Delete `data\quests.desktop.json` to force rebuild from export |
 
@@ -220,8 +230,8 @@ Recommended share: private git clone or zip **without** a filled export. Each us
 |---------|----------------|
 | Menu / keys | `Select-FromMenuOptions`, `Invoke-InteractiveMenu` |
 | Detectable fetch/cache | `Get-DetectableApps` |
-| Game binary layout | `New-ActivityExecutable`, `Remove-GameActivityFiles` |
-| Launch + timer | `Start-ActivityProcess`, `Start-ActivityAutoClose` |
+| Game binary layout | `New-ActivityExecutable`, `Remove-GameActivityFiles`, `Resolve-SourceBinary` |
+| Launch + timer | `Start-ActivityProcess`, `Start-ActivityAutoClose`, `Write-ActivityHostHta`, `Write-ActivityHostScript` |
 | Quest parse / filter | `Get-QuestState`, `Get-PlayableQuestRows`, `Get-DesktopQuestRows` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |

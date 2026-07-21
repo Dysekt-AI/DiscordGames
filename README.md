@@ -25,29 +25,33 @@ That opens the menu and creates (if missing):
 
 | File / folder | Purpose |
 |---------------|---------|
-| `Your_Quests.json` | Paste your Discord quest list here |
+| `Your_Quests.json` | Your Discord quest list (import via menu [7] or paste) |
 | `data\` | Tool state (safe to delete) |
 | `Games\` | Temporary stubs (auto-cleaned) |
 
-### 3. Export your quests into `Your_Quests.json`
+### 3. Import your quests
 
-1. Open **Discord desktop**
-2. Press **`Ctrl+Shift+I`** → **Network** tab
-3. Filter: **`quests/@me`**
-4. Open Quests (or refresh) until that request appears
-5. Click it → **Response** → copy all JSON
-6. Paste into **`Your_Quests.json`** (overwrite the empty placeholder)
-7. Or use menu **[6]** for these steps again
+**Network tab (passive observation, no token handling):**
+
+1. Open **Discord desktop**, press **`Ctrl+Shift+I`** → **Network** tab
+2. Filter: **`quests/@me`**
+3. Open Quests (or refresh) until that request appears
+4. Click it → **Response** → copy all JSON
+5. Paste into **`Your_Quests.json`**, or use menu **[7] Import from clipboard
+
+You're just reading a request Discord's client already made — no action taken on your part.
+
+Menu **[6]** shows these steps again anytime.
 
 ### 4. Run a quest
 
 1. Menu **[1] Start quest game**
 2. Check the quests you want (Space / A = all)
-3. **Start** → leave the activity window open until it finishes  
+3. **Start** → leave the activity window open until it finishes
    *or* **Mark completed** to hide ones you already did
 4. Claim the reward in Discord when it’s ready
 
-That’s the whole loop: **export → [1] → wait → claim**.
+That’s the whole loop: **import → [1] → wait → claim**.
 
 ---
 
@@ -60,19 +64,20 @@ That’s the whole loop: **export → [1] → wait → claim**.
 | **[3]** | Stop the current activity early |
 | **[4]** | Free “Playing …” status (any game; not for quests) |
 | **[5]** | Search games only (no launch) |
-| **[6]** | How to update `Your_Quests.json` |
-| **[7]** | Open this folder |
-| **[8]** | Credits / thanks |
+| **[6]** | How to update `Your_Quests.json` (both methods) |
+| **[7]** | **Import quests from clipboard** (after console snippet) |
+| **[8]** | Open this folder |
+| **[9]** | Credits / thanks |
 | **[0]** | Exit |
 
-**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **B / Esc** always go back · number shortcuts
+**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **Left / B / Esc** always go back · number shortcuts
 
 ---
 
 ## Common questions
 
 **Nothing on [1]?**  
-Accept the quest in Discord first (must be **ENROLLED**), re-export `Your_Quests.json`, try **[2]**.
+Accept the quest in Discord first (must be **ENROLLED**), re-import `Your_Quests.json` (menu [7]), try **[2]**.
 
 **Discord doesn’t show Playing…?**  
 Activity Privacy on; full Discord restart from tray; wait a bit after start.
@@ -103,7 +108,7 @@ winget install Microsoft.PowerShell
 
 | Problem | Fix |
 |---------|-----|
-| No PLAY quests | Re-export `Your_Quests.json`; accept quest in Discord; check **[2]** |
+| No PLAY quests | Re-import `Your_Quests.json` (menu [7]); accept quest in Discord; check **[2]** |
 | Status not showing | Activity Privacy; restart Discord from tray |
 | Scripts / policy errors | Use **`Launch.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
