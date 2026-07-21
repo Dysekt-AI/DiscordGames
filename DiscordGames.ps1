@@ -3553,7 +3553,8 @@ function Invoke-QuestPlayQueue {
   param(
     [Parameter(Mandatory)][object[]]$Queue,
     [int]$MinGapSeconds = 180,
-    [int]$MaxGapSeconds = 420
+    [int]$MaxGapSeconds = 420,
+    [int]$MinGapFloorSeconds = 15
   )
 
   if ($Queue.Count -eq 0) {
@@ -3648,6 +3649,10 @@ function Invoke-QuestPlayQueue {
       # Skip quest: stop activity, do NOT mark complete, advance to next
       Stop-ActivityProcesses -Quiet
       Clear-QueueSignals
+      # Give the HTA/process a moment to fully die so it can't write a stale
+      # skip.flag after our clear (race that zeroed the gap). Then re-clear.
+      Start-Sleep -Milliseconds 600
+      Clear-QueueSignals
       Write-Host ''
       Write-Warn2 "Skipped: $($q.Name) (not marked complete)"
       # Continue to gap + next quest
@@ -3672,14 +3677,24 @@ function Invoke-QuestPlayQueue {
       Write-Host ("  Next in {0} (at {1})" -f (Format-SecondsShort $gap), $resumeAt.ToString('HH:mm:ss')) -ForegroundColor DarkGray
       Write-Host '  S = skip gap  |  Q / Esc / Left / B = exit queue' -ForegroundColor DarkGray
 
-      # Poll for skip/stop signals during the gap too
+      # Poll for skip/stop signals during the gap too.
+      # A minimum floor (MinGapFloorSeconds) is enforced: during the floor,
+      # stale 'skip' signals from the just-killed HTA are ignored so the gap
+      # can't be zeroed by a race. 'stop' still exits immediately. Keyboard
+      # 'S' is also ignored during the floor (the user must wait the floor out
+      # or stop the queue entirely).
       $gapEnd = (Get-Date).AddSeconds($gap)
+      $floorEnd = (Get-Date).AddSeconds([Math]::Min($MinGapFloorSeconds, $gap))
       $gapStopped = $false
       while ((Get-Date) -lt $gapEnd) {
+        $inFloor = (Get-Date) -lt $floorEnd
         # Check signal files (from HTA buttons — though activity window is gone, stale signals)
         $sig = Get-QueueSignal
         if ($sig -eq 'stop') { $gapStopped = $true; break }
-        if ($sig -eq 'skip') { Clear-QueueSignals; break }
+        if ($sig -eq 'skip') {
+          Clear-QueueSignals
+          if (-not $inFloor) { break }  # honor skip only after the floor
+        }
 
         # Keyboard controls
         try {
@@ -3688,7 +3703,7 @@ function Invoke-QuestPlayQueue {
             $ch = $key.KeyChar
             if ($ch -eq 's' -or $ch -eq 'S') {
               try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
-              break  # skip gap, proceed to next quest
+              if (-not $inFloor) { break }  # skip gap, proceed to next quest
             }
             if ($ch -eq 'q' -or $ch -eq 'Q' -or $key.Key -eq 'Escape' -or $key.Key -eq 'Backspace' -or
                 $key.Key -eq 'LeftArrow' -or
