@@ -1,6 +1,7 @@
 # User export — account-linked quest progress. Never share.
 Your_Quests.json
 quests.json
+*.json.bak
 
 # Tool-generated runtime state (rebuilt on use)
 data/

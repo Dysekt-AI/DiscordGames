@@ -3597,6 +3597,7 @@ function Invoke-QuestPlayQueue {
     # Clear per-quest signals before starting
     Clear-QueueSignals
 
+    try {
     $plan = Get-QuestDurationWithJitter -TargetSeconds ([int]$q.Target) -ProgressSeconds ([int]$q.Progress)
 
     Clear-UiScreen
@@ -3621,7 +3622,9 @@ function Invoke-QuestPlayQueue {
       continue
     }
 
-    $endAt = [DateTime]::Parse($record.EndsAt)
+    $endAt = $null
+    try { $endAt = [DateTime]::Parse($record.EndsAt) } catch {}
+    if (-not $endAt) { $endAt = (Get-Date).AddSeconds($plan.TotalSeconds) }
     Clear-UiScreen
     Write-Host 'Quest queue' -ForegroundColor Magenta
     Write-Host ("  [{0}/{1}] {2}" -f $i, $Queue.Count, $q.Name) -ForegroundColor Green
@@ -3632,8 +3635,14 @@ function Invoke-QuestPlayQueue {
     Write-Host '  S = skip quest  |  Q / Esc / Left / B = exit queue  |  or use activity window buttons' -ForegroundColor DarkGray
     Write-Host ''
 
-    $result = Wait-ActivityProcessExit -ProcessId ([int]$record.Pid) `
-      -TimeoutSeconds ([int]$plan.TotalSeconds) -EndsAt $endAt -ShowCountdown -AllowQueueControl
+    $result = $null
+    try {
+      $result = Wait-ActivityProcessExit -ProcessId ([int]$record.Pid) `
+        -TimeoutSeconds ([int]$plan.TotalSeconds) -EndsAt $endAt -ShowCountdown -AllowQueueControl
+    } catch {
+      Write-Err2 "Wait failed: $_"
+      $result = $false
+    }
 
     if ($result -eq 'stop') {
       # Exit queue: stop activity, do NOT mark complete, exit entirely
@@ -3657,9 +3666,19 @@ function Invoke-QuestPlayQueue {
       Write-Warn2 "Skipped: $($q.Name) (not marked complete)"
       # Continue to gap + next quest
     } elseif ($result -eq $true) {
+      # CRITICAL: kill the background timer helper BEFORE touching quests.completed.json.
+      # The timer fires at ~the same moment the HTA closes, and both the timer helper
+      # and Add-LocalCompletedQuest write to the same file. The timer helper has its own
+      # try/catch but Add-LocalCompletedQuest does not — a file-lock collision here
+      # throws an unhandled exception that kills the entire queue.
+      Stop-ActivityTimers
       Write-Host ''
       Write-Ok "Finished: $($q.Name)"
-      [void](Add-LocalCompletedQuest -QuestId ([string]$q.Id) -Name ([string]$q.Name) -App ([string]$q.App) -Source 'queue-complete')
+      try {
+        [void](Add-LocalCompletedQuest -QuestId ([string]$q.Id) -Name ([string]$q.Name) -App ([string]$q.App) -Source 'queue-complete')
+      } catch {
+        Write-Warn2 "Could not mark complete (will retry on next import): $_"
+      }
       [void](Remove-GameActivityFiles -GameName $record.Game -FullPath $record.FullPath -GameRoot $record.GameRoot)
     } else {
       # $false — stopped early (window closed / forced), not a queue skip/stop
@@ -3668,6 +3687,16 @@ function Invoke-QuestPlayQueue {
       Write-Host ''
       Write-Warn2 "Stopped early: $($q.Name) (not marked complete)"
     }
+
+    # Clean up stale activity marker so it doesn't confuse the next quest's start.
+    # In the 'stop'/'skip' branches Stop-ActivityProcesses already removed it, but
+    # the $true/$false branches leave it behind with a dead PID.
+    $marker = Get-MarkerPath
+    if (Test-Path $marker) { Remove-Item $marker -Force -ErrorAction SilentlyContinue }
+    # Brief settle so the just-exited host process fully releases file handles
+    # before the next quest tries to copy a binary into the same Games\<Game>\ dir.
+    Start-Sleep -Milliseconds 500
+    Clear-QueueSignals
 
     # Gap between quests (skip if this was the last quest or queue was stopped)
     if (-not $queueStopped -and $i -lt $Queue.Count) {
@@ -3729,6 +3758,15 @@ function Invoke-QuestPlayQueue {
         $queueStopped = $true
         break
       }
+    }
+    } catch {
+      # Catch any unexpected exception so the queue continues to the next quest
+      # instead of silently dying and dropping back to the main menu.
+      Write-Err2 "Quest error (continuing to next): $_"
+      try { Stop-ActivityTimers } catch {}
+      try { Stop-ActivityProcesses -Quiet } catch {}
+      try { Clear-QueueSignals } catch {}
+      Start-Sleep -Seconds 3
     }
   }
 
