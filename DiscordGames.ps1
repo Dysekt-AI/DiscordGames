@@ -3169,7 +3169,7 @@ function Wait-ActivityProcessExit {
         if ($TimeoutSeconds -gt 0) {
           $pct = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round((($TimeoutSeconds - $left) / [double]$TimeoutSeconds) * 100)))
         }
-        $hint = if ($AllowQueueControl) { '  S=skip  Q/Left=exit' } elseif ($AllowDetach) { '  Enter/B/Left menu' } else { '' }
+        $hint = if ($AllowQueueControl) { '  S skip  Q/Left exit' } elseif ($AllowDetach) { '  Enter/B/Left menu' } else { '' }
         # Live single-line countdown (overwrite same line)
         Write-Host ("  {0,-10} left   ends {1}   {2,3}%  {3}   " -f (Format-SecondsShort $left), $eta, $pct, $hint) -NoNewline
         Write-Host "`r" -NoNewline
@@ -3441,16 +3441,7 @@ function Invoke-GameActivityFlow {
 
 function Show-PlayableQuestSummary {
   param([object[]]$Quests)
-  $i = 1
-  foreach ($q in $Quests) {
-    $left = if ($q.Target -gt 0) {
-      Format-SecondsShort ([Math]::Max(0, [int]$q.Target - [int]$q.Progress))
-    } else { '?' }
-    # Get-PlayableQuestRows only returns enrolled quests; badge is informational.
-    $badge = if ($q.Status -eq 'enrolled') { 'ENROLLED' } else { ([string]$q.Status).ToUpperInvariant() }
-    Write-Host ("  [{0,2}] {1}  [{2}]  need ~{3}  ({4})" -f $i, $q.Name, $q.App, $left, $badge)
-    $i++
-  }
+  Format-PlayableQuestSummary -Quests $Quests | ForEach-Object { Write-Host $_ }
 }
 
 function Format-PlayableQuestSummary {
@@ -3470,6 +3461,25 @@ function Format-PlayableQuestSummary {
     $i++
   }
   return $lines
+}
+
+function Show-QueueActivityStatus {
+  param(
+    [Parameter(Mandatory)][object]$Quest,
+    [Parameter(Mandatory)][int]$Index,
+    [Parameter(Mandatory)][int]$Total,
+    [Parameter(Mandatory)][object]$Record,
+    [Parameter(Mandatory)][datetime]$EndsAt
+  )
+
+  Clear-UiScreen
+  Write-Host 'Quest queue' -ForegroundColor Magenta
+  Write-Host ("  [{0}/{1}] {2}" -f $Index, $Total, $Quest.Name) -ForegroundColor Green
+  Write-Host ("  Game  : {0}" -f $Record.Game)
+  Write-Host ("  Ends  : {0}" -f $EndsAt.ToLocalTime().ToString('HH:mm:ss'))
+  Write-Host ''
+  Write-Host '  S skip  |  Q / Esc / Left / B exit queue  |  activity window buttons' -ForegroundColor DarkGray
+  Write-Host ''
 }
 
 function Confirm-MenuAction {
@@ -3625,15 +3635,7 @@ function Invoke-QuestPlayQueue {
     $endAt = $null
     try { $endAt = [DateTime]::Parse($record.EndsAt) } catch {}
     if (-not $endAt) { $endAt = (Get-Date).AddSeconds($plan.TotalSeconds) }
-    Clear-UiScreen
-    Write-Host 'Quest queue' -ForegroundColor Magenta
-    Write-Host ("  [{0}/{1}] {2}" -f $i, $Queue.Count, $q.Name) -ForegroundColor Green
-    Write-Host ("  Game  : {0}" -f $record.Game)
-    Write-Host ("  PID   : {0}" -f $record.Pid)
-    Write-Host ("  Ends  : {0}" -f $endAt.ToLocalTime().ToString('HH:mm:ss'))
-    Write-Host ''
-    Write-Host '  S = skip quest  |  Q / Esc / Left / B = exit queue  |  or use activity window buttons' -ForegroundColor DarkGray
-    Write-Host ''
+    Show-QueueActivityStatus -Quest $q -Index $i -Total $Queue.Count -Record $record -EndsAt $endAt
 
     $result = $null
     try {
