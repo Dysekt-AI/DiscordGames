@@ -35,7 +35,7 @@ Also available in-app under menu **[8] Credits / thanks**.
 
 ```
 Launch.cmd
-    → finds pwsh or Windows PowerShell
+    → finds bundled pwsh, installed pwsh, or Windows PowerShell
     → DiscordGames.ps1  (all product logic)
 
 Your_Quests.json     # user paste of GET quests/@me
@@ -45,7 +45,7 @@ Games/               # temporary renamed host binaries (gitignored)
 
 | Path | Role |
 |------|------|
-| `Launch.cmd` | Portable double-click entry; `-ExecutionPolicy Bypass`; optional `mode con` widen |
+| `Launch.cmd` | Portable double-click entry; bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass`; optional `mode con` widen |
 | `DiscordGames.ps1` | Menu, quest index, activity process, timers, cleanup |
 | `Your_Quests.json` | User-owned export snapshot |
 | `data\detectable.json` | Cached public `applications/detectable` (~1h TTL) |
@@ -189,7 +189,7 @@ Activity **host binary** is `mshta.exe` (renamed under `Games\`) so the renamed 
 - Runtime is confined to project `data\` / `Games\` (gitignored).
 - Public network calls: Discord `applications/detectable` only (for app matching).
 
-Recommended share: private git clone or zip **without** a filled export. Each user runs `Launch.cmd` once and pastes their own `quests/@me`.
+Recommended share: a release ZIP built by `tools\Build-Release.ps1`, or a private git clone. Release ZIPs include a portable PowerShell 7 runtime and contain no filled export. Each user runs `Launch.cmd` once and pastes their own `quests/@me`.
 
 ---
 
@@ -201,6 +201,7 @@ Recommended share: private git clone or zip **without** a filled export. Each us
 - `Launch.cmd`
 - `README.md`
 - `HOW_IT_WORKS.md`
+- `tools\Build-Release.ps1`
 - `.gitignore`
 
 **Ignored**

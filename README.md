@@ -3,7 +3,9 @@
 Helps Discord **PLAY on Desktop** quests count by running a short activity Discord can detect.  
 Works offline after you paste your quests export — **no Discord token stored**.
 
-Windows only. Double-click **`Launch.cmd`** (no PowerShell setup needed).
+Windows only. For the easiest setup, download a release ZIP, extract it, and
+double-click **`Launch.cmd`**. Release ZIPs include a portable PowerShell 7
+runtime, so users do not need to install PowerShell or Windows Terminal.
 
 For design / internals, see **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**.
 
@@ -19,7 +21,10 @@ If status never shows, fully quit Discord (tray icon) and reopen.
 
 ### 2. Launch the tool
 
-Double-click **`Launch.cmd`** in this folder.
+Double-click **`Launch.cmd`** in the extracted folder.
+
+For developers using a source checkout, `Launch.cmd` also detects an installed
+PowerShell 7 and falls back to the Windows PowerShell included with Windows.
 
 That opens the menu and creates (if missing):
 
@@ -94,13 +99,13 @@ Keep the PowerShell window open; it idles 3–7 minutes between quests.
 **Share this folder?**  
 Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone exports their own.
 
-**Install PowerShell 7?** (optional, preferred)
+**Using a source checkout?** (optional)
 
 ```powershell
 winget install Microsoft.PowerShell
 ```
 
-`Launch.cmd` already falls back to Windows PowerShell 5.1.
+Release downloads already include PowerShell 7 and do not need this step.
 
 ---
 
@@ -122,7 +127,8 @@ winget install Microsoft.PowerShell
 |----------------|-------------------------------------------|
 | `DiscordGames.ps1` | `Your_Quests.json` |
 | `Launch.cmd` | `data\` |
-| `README.md` | `Games\` |
+| `runtime\pwsh\` (release ZIP only) | `Games\` |
+| `README.md` | |
 | `HOW_IT_WORKS.md` | |
 | `.gitignore` | |
 
@@ -143,6 +149,18 @@ pwsh -File .\DiscordGames.ps1 -Stop
 ---
 
 More detail (activity detection, queues, file layout, CLI flags): **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**
+
+## Building a release ZIP
+
+Maintainers can create a user-ready package with the pinned portable PowerShell
+runtime:
+
+```powershell
+pwsh -NoProfile -File .\tools\Build-Release.ps1
+```
+
+The package is written to `release\` and is ignored by Git. It contains no
+`Your_Quests.json`, user data, or runtime state.
 
 ---
 

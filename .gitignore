@@ -13,6 +13,8 @@ Games/
 # Local release packages (upload via GitHub Releases, don't commit)
 DiscordGames-*.zip
 *.zip
+release/
+runtime/
 
 # OS junk
 Thumbs.db
