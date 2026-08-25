@@ -3644,7 +3644,7 @@ function Invoke-QuestPlayQueue {
       $result = $false
     }
 
-    if ($result -eq 'stop') {
+    if ($result -is [string] -and $result -eq 'stop') {
       # Exit queue: stop activity, do NOT mark complete, exit entirely
       Stop-ActivityProcesses -Quiet
       Clear-QueueSignals
@@ -3654,7 +3654,7 @@ function Invoke-QuestPlayQueue {
       break
     }
 
-    if ($result -eq 'skip') {
+    if ($result -is [string] -and $result -eq 'skip') {
       # Skip quest: stop activity, do NOT mark complete, advance to next
       Stop-ActivityProcesses -Quiet
       Clear-QueueSignals
