@@ -1997,7 +1997,7 @@ function Write-ActivityHostHta {
   SHOWINTASKBAR="yes"
   SINGLEINSTANCE="no"
   SYSMENU="yes"
-  WINDOWSTATE="normal"
+  WINDOWSTATE="$(if ($IsQueue) { 'minimize' } else { 'normal' })"
 />
 <style>
   body { font-family: 'Segoe UI', Consolas, monospace; background: #0b0f14; color: #e6edf3; margin: 0; padding: 16px 20px; }
@@ -2091,7 +2091,7 @@ function tick() {
 }
 
 try { window.resizeTo($(if ($IsQueue) { '520' } else { '440' }), 330); } catch(e) {}
-try { window.moveTo((screen.width - $(if ($IsQueue) { '520' } else { '440' })) / 2, (screen.height - 330) / 2); } catch(e) {}
+$(if (-not $IsQueue) { 'try { window.moveTo((screen.width - 440) / 2, (screen.height - 330) / 2); } catch(e) {}' })
 tick();
 setInterval(tick, 1000);
 $(if ($IsQueue) {
@@ -2177,7 +2177,7 @@ function Start-ActivityProcess {
       $p = Start-Process -FilePath $Activity.FullPath `
         -WorkingDirectory $Activity.WorkingDir `
         -ArgumentList "`"$hostHta`"" `
-        -WindowStyle Normal `
+        -WindowStyle $(if ($IsQueue) { 'Minimized' } else { 'Normal' }) `
         -PassThru
     } elseif ($srcName -eq 'powershell.exe' -or $srcName -eq 'pwsh.exe') {
       # Single-argument string (UseShellExecute) — quote the -File path ourselves
@@ -2321,14 +2321,14 @@ function Format-SecondsShort {
 function Get-QuestDurationWithJitter {
   <#
     Builds a suggested run length for a quest:
-      remaining target seconds + random buffer (30s .. 3m).
+      remaining target seconds + a 30-second safety buffer by default.
     Buffer is re-rolled every call so successive runs don't share the same duration.
   #>
   param(
     [int]$TargetSeconds,
     [int]$ProgressSeconds = 0,
     [int]$MinBufferSeconds = 30,
-    [int]$MaxBufferSeconds = 180
+    [int]$MaxBufferSeconds = 30
   )
 
   if ($MinBufferSeconds -lt 0) { $MinBufferSeconds = 0 }
@@ -2526,14 +2526,14 @@ function Import-QuestsFromClipboard {
 
   if ([string]::IsNullOrWhiteSpace($raw)) {
     Write-Warn2 'Clipboard is empty.'
-    Write-Info 'Run the console snippet in Discord first to copy quest data to your clipboard.'
+    Write-Info 'Copy the quests response from Discord Network tab, then retry.'
     return $false
   }
 
   if (-not (Test-QuestsExportJson -Raw $raw)) {
     Write-Warn2 'Clipboard does not contain a valid quests/@me export.'
     Write-Info 'Expected JSON with a "quests" array (or a bare array of quest objects).'
-    Write-Info 'Run the console snippet in Discord, then retry.'
+    Write-Info 'Copy the quests response from Discord Network tab, then retry.'
     return $false
   }
 
@@ -3399,7 +3399,7 @@ function Invoke-GameActivityFlow {
         # Mark complete only after a full timed run (matches queue + timer-helper behavior).
         if ($QuestId) {
           [void](Add-LocalCompletedQuest -QuestId $QuestId -Name $QuestName -App $QuestApp -Source 'run-complete')
-          Write-Ok 'Done. Quest marked complete locally (hidden from [1]).'
+          Write-Ok 'Run finished. Check progress and claim in Discord; this quest is hidden locally.'
         } else {
           Write-Ok 'Done.'
         }
@@ -3562,8 +3562,8 @@ function Select-QuestQueueSubset {
 function Invoke-QuestPlayQueue {
   param(
     [Parameter(Mandatory)][object[]]$Queue,
-    [int]$MinGapSeconds = 180,
-    [int]$MaxGapSeconds = 420,
+    [int]$MinGapSeconds = 30,
+    [int]$MaxGapSeconds = 60,
     [int]$MinGapFloorSeconds = 15
   )
 
@@ -3588,7 +3588,8 @@ function Invoke-QuestPlayQueue {
   Write-Host ''
   Write-Ok ("Queue: {0} PLAY quest(s)" -f $Queue.Count)
   Write-Info ("Between quests: random gap {0} - {1}" -f (Format-SecondsShort $MinGapSeconds), (Format-SecondsShort $MaxGapSeconds))
-  Write-Info 'Each quest runs for (target remaining + random 30s-3m), then waits for exit before the next.'
+  Write-Info 'Each quest runs for its remaining time plus 30 seconds. The next starts automatically.'
+  Write-Info 'You can minimize this console; keep it open until the queue finishes.'
   Write-Host '  Controls during a quest: S = skip quest  |  Q / Esc / Left / B = exit queue' -ForegroundColor DarkGray
   Write-Host '  Or use the Skip / Exit buttons in the activity window.' -ForegroundColor DarkGray
   Write-Host ''
@@ -3961,13 +3962,13 @@ function Invoke-QuestPlayPicker {
     if ($activityBusy) {
       "Start selected ({0}) as queue  (blocked — activity already running)" -f $selected.Count
     } else {
-      "Start selected ({0}) as queue — random 3-7 min gaps" -f $selected.Count
+      "Start selected ({0}) automatically — 30-60 sec gaps" -f $selected.Count
     }
   }
   $markLabel = if ($selected.Count -eq 1) {
-    'Mark this quest completed (hide from list)'
+    'Hide this quest from list'
   } else {
-    "Mark selected ({0}) completed (hide from list)" -f $selected.Count
+    "Hide selected ({0}) from list" -f $selected.Count
   }
 
   $actionOptions = @(
@@ -4022,27 +4023,21 @@ function Invoke-QuestPlayPicker {
     Write-Host ("  Game  : {0}" -f $chosen.App)
     Write-Host ("  Time  : {0}  (+random buffer already applied)" -f $durText)
     Write-Host ''
-    $override = Read-UserText -Prompt "Duration [Enter = $durText, $(Get-BackHint -Short) = back]" -AllowBack
-    if (Test-UserBackedOut $override) {
-      return
-    }
-    if (-not [string]::IsNullOrWhiteSpace([string]$override)) {
-      $durText = [string]$override
-    }
+    # Quest duration is automatic; custom durations remain available in free activity / CLI.
 
     Invoke-GameActivityFlow -GameQuery $chosen.App -DurationText $durText -FromMenu `
       -QuestId ([string]$chosen.Id) -QuestName ([string]$chosen.Name) -QuestApp ([string]$chosen.App)
     return
   }
 
-  $summary = @(("  {0} quests, random 3-7 min gaps between them" -f $selected.Count), '') + (Format-PlayableQuestSummary -Quests $selected)
+  $summary = @(("  {0} quests, automatic starts with 30-60 second gaps" -f $selected.Count), '') + (Format-PlayableQuestSummary -Quests $selected)
   $confirm = Confirm-MenuAction -Title 'Start queue' -Summary $summary `
     -ConfirmLabel 'Start queue' -CancelLabel 'Cancel' -ConfirmColor 'Green'
   if (-not $confirm) {
     Write-Info 'Cancelled.'
     return
   }
-  Invoke-QuestPlayQueue -Queue $selected -MinGapSeconds 180 -MaxGapSeconds 420
+  Invoke-QuestPlayQueue -Queue $selected -MinGapSeconds 30 -MaxGapSeconds 60
 }
 
 function Show-QuestsHelp {
@@ -4065,7 +4060,7 @@ function Show-QuestsHelp {
     $fi = Get-Item $QuestsFile
     Write-Ok ("Ready ({0:N0} KB, updated {1})" -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
   } elseif (Test-Path -LiteralPath $QuestsFile) {
-    Write-Warn2 'Placeholder only — import a real Discord quests/@me export (Method A or B above).'
+    Write-Warn2 'No quests imported yet — follow the steps above, then choose Import.'
   } else {
     Write-Warn2 'Your_Quests.json not found yet (will be created on import).'
   }
@@ -4195,6 +4190,12 @@ function Show-Credits {
 function Invoke-InteractiveMenu {
   $selected = 0
 
+  if (-not (Test-QuestsExportReady -Path $QuestsFile)) {
+    Clear-UiScreen
+    Write-Info 'Welcome! Import your quests to get started.'
+    Show-QuestsHelp
+  }
+
   while ($true) {
     $titleScript = {
       $a = Get-ActiveActivityInfo
@@ -4229,7 +4230,6 @@ function Invoke-InteractiveMenu {
         '',
         "  Status: $statusLine",
         $questMain,
-        $questPath,
         ''
       ) -join [Environment]::NewLine
     }
@@ -4252,15 +4252,10 @@ function Invoke-InteractiveMenu {
         'Free game activity (misc / any game)'
       }
       @(
-        [pscustomobject]@{ Key = '1'; Label = 'Start quest game'; Color = 'Green'; Enabled = $true; Value = '1' }
-        [pscustomobject]@{ Key = '2'; Label = 'Browse active quests'; Color = 'Cyan'; Enabled = $true; Value = '2' }
+        [pscustomobject]@{ Key = '1'; Label = 'Choose quests and start'; Color = 'Green'; Enabled = $true; Value = '1' }
         [pscustomobject]@{ Key = '3'; Label = $stopLabel; Color = 'Yellow'; Enabled = [bool]$a.Running; Value = '3' }
-        [pscustomobject]@{ Key = '4'; Label = $freeLabel; Color = 'DarkGray'; Enabled = (-not [bool]$a.Running); Value = '4' }
-        [pscustomobject]@{ Key = '5'; Label = 'Search games only (no launch)'; Color = 'DarkGray'; Enabled = $true; Value = '5' }
-        [pscustomobject]@{ Key = '6'; Label = 'How to update Your_Quests.json'; Color = 'White'; Enabled = $true; Value = '6' }
-        [pscustomobject]@{ Key = '7'; Label = 'Import quests from clipboard'; Color = 'Green'; Enabled = $true; Value = '7' }
-        [pscustomobject]@{ Key = '8'; Label = 'Open tool folder'; Color = 'White'; Enabled = $true; Value = '8' }
-        [pscustomobject]@{ Key = '9'; Label = 'Credits / thanks'; Color = 'Magenta'; Enabled = $true; Value = '9' }
+        [pscustomobject]@{ Key = '6'; Label = 'Import / refresh quests'; Color = 'Green'; Enabled = $true; Value = '6' }
+        [pscustomobject]@{ Key = '9'; Label = 'More options'; Color = 'White'; Enabled = $true; Value = 'more' }
         [pscustomobject]@{ Key = '0'; Label = 'Exit'; Color = 'DarkGray'; Enabled = $true; Value = '0' }
       )
     }
@@ -4279,6 +4274,19 @@ function Invoke-InteractiveMenu {
       -SelectedIndex $selected -AllowBack:$false -RefreshMs 1000
 
     if ($null -eq $choice) { continue }
+    if ($choice -eq 'more') {
+      $moreOptions = @(
+        [pscustomobject]@{ Key = '2'; Label = 'Browse all quests'; Value = '2' }
+        [pscustomobject]@{ Key = '4'; Label = 'Custom game activity'; Value = '4'; Enabled = (-not (Test-ActivityRunning)) }
+        [pscustomobject]@{ Key = '5'; Label = 'Search games'; Value = '5' }
+        [pscustomobject]@{ Key = '7'; Label = 'Quick import copied quests'; Value = '7' }
+        [pscustomobject]@{ Key = '8'; Label = 'Open tool folder'; Value = '8' }
+        [pscustomobject]@{ Key = '9'; Label = 'Credits'; Value = '9' }
+        [pscustomobject]@{ Key = '0'; Label = 'Back'; Value = 'back' }
+      )
+      $choice = Select-FromMenuOptions -Options $moreOptions -Title 'More options' -AllowBack
+      if ($null -eq $choice -or $choice -eq 'back') { continue }
+    }
 
     # Remember index for next draw when possible
     for ($i = 0; $i -lt $options.Count; $i++) {
@@ -4359,7 +4367,7 @@ function Invoke-InteractiveMenu {
         Write-Host '  In Discord: Ctrl+Shift+I -> Network tab -> filter: quests/@me' -ForegroundColor DarkGray
         Write-Host '  Click the request -> Response tab -> copy all JSON' -ForegroundColor DarkGray
         Write-Host '  (the JSON starts with {"quests":[...})' -ForegroundColor DarkGray
-        Write-Host '  Then press Enter here to read your clipboard.' -ForegroundColor DarkGray
+        Write-Host '  Reading the quests already copied to your clipboard...' -ForegroundColor DarkGray
         Write-Host ''
         $ok = Import-QuestsFromClipboard
         if ($ok) {
@@ -4418,7 +4426,7 @@ $useMenu = $Menu -or (
 
 if ($useMenu) {
   # Menu draws its own single banner each loop.
-  # Launch.cmd passes -NoExit so the window stays open if something fails early.
+  # Launch.cmd pauses on failure, but closes normally when the user exits.
   Invoke-InteractiveMenu
   return
 }

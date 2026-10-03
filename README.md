@@ -42,18 +42,18 @@ That opens the menu and creates (if missing):
 2. Filter: **`quests/@me`**
 3. Open Quests (or refresh) until that request appears
 4. Click it → **Response** → copy all JSON
-5. Paste into **`Your_Quests.json`**, or use menu **[7] Import from clipboard
+5. Choose **[6] Import / refresh quests → Import from clipboard now**.
 
 You're just reading a request Discord's client already made — no action taken on your part.
 
-Menu **[6]** shows these steps again anytime.
+First launch shows these steps automatically. Menu **[6]** opens them again anytime. Single-quest duration is calculated automatically; no duration entry is required.
 
 ### 4. Run a quest
 
 1. Menu **[1] Start quest game**
 2. Check the quests you want (Space / A = all)
 3. **Start** → leave the activity window open until it finishes
-   *or* **Mark completed** to hide ones you already did
+   *or* **Hide from list** for ones you already did
 4. Claim the reward in Discord when it’s ready
 
 That’s the whole loop: **import → [1] → wait → claim**.
@@ -65,14 +65,9 @@ That’s the whole loop: **import → [1] → wait → claim**.
 | Key | What |
 |-----|------|
 | **[1]** | **Main feature** — start or hide PLAY quests |
-| **[2]** | Browse your active quests |
 | **[3]** | Stop the current activity early |
-| **[4]** | Free “Playing …” status (any game; not for quests) |
-| **[5]** | Search games only (no launch) |
-| **[6]** | How to update `Your_Quests.json` (both methods) |
-| **[7]** | **Import quests from clipboard** (after console snippet) |
-| **[8]** | Open this folder |
-| **[9]** | Credits / thanks |
+| **[6]** | Guided import / refresh quests |
+| **[9]** | More: browse, custom activity, search, quick import, folder, credits |
 | **[0]** | Exit |
 
 **Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **Left / B / Esc** always go back · number shortcuts
@@ -94,7 +89,7 @@ Normal. Always use **`Launch.cmd`**.
 No — finish the current one or use **[3] Stop**.
 
 **Queue (2+ quests)?**  
-Keep the PowerShell window open; it idles 3–7 minutes between quests.
+Keep the PowerShell window open; you can minimize it. Quests start automatically with 30–60 seconds between games and a 30-second run buffer. Queue activity windows start minimized; if Discord stops counting, restore the activity window.
 
 **Share this folder?**  
 Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone exports their own.

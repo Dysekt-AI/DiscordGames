@@ -10,7 +10,7 @@ Day-to-day usage stays in **[README.md](README.md)**.
 | **Author** | [DysektAI](https://github.com/DysektAI) · [DysektAI.com](https://DysektAI.com/) |
 | **Thanks** | [Err0rCZE](https://github.com/ErrorCZE) · [TarkovBot.eu](https://tarkovbot.eu/) — shared the info and details that made this approach possible |
 
-Also available in-app under menu **[8] Credits / thanks**.
+Also available in-app under **[9] More options → Credits**.
 
 ---
 
@@ -96,7 +96,7 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 ### Duration (quest runs)
 
 ```text
-remaining_target + random(30s … 180s)
+remaining_target + 30s safety buffer
 ```
 
 Manual free activity accepts formats like `15`, `15m`, `15:30`, `1h30m`, `90s`, or `0` / empty for open-ended.
@@ -117,7 +117,7 @@ Marking complete only affects **local** menu hiding until export is refreshed. R
 1. Run timed activity  
 2. Wait for process exit  
 3. Local complete + stub cleanup  
-4. Idle random **3–7 minutes**  
+4. Idle random **30–60 seconds**
 5. Next quest  
 
 **Queue controls** (during a quest and during gaps):
@@ -132,6 +132,8 @@ Skipped and stopped quests are **never** marked complete locally. HTA buttons wr
 
 Queue is driven by the open PowerShell session — close the window to cancel the queue (in-flight activity may continue until timer/stop).
 
+Queue HTA windows start minimized, avoiding a new foreground window for every game. Restore the activity window if Discord does not detect minimized activity. Minimize (do not close) the main console to keep the automatic queue running.
+
 Single-quest wait can **detach** (Enter / B / Esc): return to menu; activity + timer keep running.
 
 ---
@@ -141,12 +143,9 @@ Single-quest wait can **detach** (Enter / B / Esc): return to menu; activity + t
 | Option | Behavior |
 |--------|----------|
 | **[1]** | Checklist of playable PLAY quests → Start (1 or queue) / Mark completed / Back |
-| **[2]** | Browse desktop-relevant export rows with task tags |
 | **[3]** | Stop activity process(es) + timer markers |
-| **[4]** | Free activity search/launch (not quest-gated) |
-| **[5]** | Search only |
-| **[6]** | Export help + open folder |
-| **[7]** | Explorer on tool folder |
+| **[6]** | Guided import / refresh |
+| **[9]** | More options: browse [2], custom activity [4], search [5], quick import [7], folder [8], credits [9] |
 | **[0]** | Exit |
 
 Keyboard: arrow/WS, Enter, Space (checklist), A/N all/none, B/Esc back, 0–9 shortcuts.
