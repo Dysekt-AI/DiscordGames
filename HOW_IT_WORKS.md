@@ -34,7 +34,7 @@ Also available in-app under **[9] More options → Credits**.
 ## Architecture (one script)
 
 ```
-Launch.cmd
+Start Discord Games.cmd
     → finds bundled pwsh, installed pwsh, or Windows PowerShell
     → DiscordGames.ps1  (all product logic)
 
@@ -45,7 +45,7 @@ Games/               # temporary renamed host binaries (gitignored)
 
 | Path | Role |
 |------|------|
-| `Launch.cmd` | Portable double-click entry; bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass`; optional `mode con` widen |
+| `Start Discord Games.cmd` | Portable double-click entry; bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass`; optional `mode con` widen |
 | `DiscordGames.ps1` | Menu, quest index, activity process, timers, cleanup |
 | `Your_Quests.json` | User-owned export snapshot |
 | `data\detectable.json` | Cached public `applications/detectable` (~1h TTL) |
@@ -175,7 +175,7 @@ Useful params: `-GamesRoot`, `-QuestsFile`, `-ExeName`, `-MaxResults`, `-Menu`, 
 | Host | Use |
 |------|-----|
 | PowerShell 7 (`pwsh`) | Preferred when on PATH / Program Files |
-| Windows PowerShell 5.1 | Fallback from `Launch.cmd` |
+| Windows PowerShell 5.1 | Fallback from `Start Discord Games.cmd` |
 
 Activity **host binary** is `mshta.exe` (renamed under `Games\`) so the renamed process owns a real GUI window — Discord's foreground-window detection matches it even when Windows Terminal is the default console host. Falls back to `powershell.exe` (own console) or `cmd.exe` if `mshta.exe` is unavailable. UI timers always call `pwsh`/Windows PowerShell hidden.
 
@@ -188,16 +188,22 @@ Activity **host binary** is `mshta.exe` (renamed under `Games\`) so the renamed 
 - Runtime is confined to project `data\` / `Games\` (gitignored).
 - Public network calls: Discord `applications/detectable` only (for app matching).
 
-Recommended share: a release ZIP built by `tools\Build-Release.ps1`, or a private git clone. Release ZIPs include a portable PowerShell 7 runtime and contain no filled export. Each user runs `Launch.cmd` once and pastes their own `quests/@me`.
+Recommended share: a release ZIP built by `tools\Build-Release.ps1`, or a private git clone. Release ZIPs include a portable PowerShell 7 runtime and contain no filled export. Each user runs `Start Discord Games.cmd` once and pastes their own `quests/@me`.
 
 ---
+
+Release root: `Start Discord Games.cmd`, a short `README.md`, and `app/`.
+The application script, technical reference, and `runtime/pwsh/` are inside
+`app/`; generated state and quest exports also stay there. The downloaded
+PowerShell ZIP is build-only and is not included in the release ZIP.
+Source checkouts keep the script at the root; the launcher supports both layouts.
 
 ## Git / release shape
 
 **Tracked**
 
 - `DiscordGames.ps1`
-- `Launch.cmd`
+- `Start Discord Games.cmd`
 - `README.md`
 - `HOW_IT_WORKS.md`
 - `tools\Build-Release.ps1`

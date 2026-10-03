@@ -6,7 +6,7 @@
   Single PowerShell script. All paths are relative to this script's folder so the
   project is portable across Windows machines.
 
-  Double-click:  Launch.cmd  (shipped; works without .ps1 file association)
+  Double-click:  Start Discord Games.cmd  (shipped; works without .ps1 file association)
   Terminal:      pwsh -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 
   Menu (default with no args):
@@ -110,7 +110,7 @@ function Initialize-Workspace {
       - data\              runtime state
       - Games\             temporary activity stubs
       - Your_Quests.json   placeholder (user imports Discord export via menu [7] or pastes here)
-    Entry point is Launch.cmd (shipped). None of the above are committed (see .gitignore).
+    Entry point is Start Discord Games.cmd (shipped). None of the above are committed (see .gitignore).
   #>
   if (-not (Test-Path -LiteralPath $DataRoot)) {
     New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
@@ -147,7 +147,7 @@ function Initialize-Workspace {
     [IO.File]::WriteAllText($QuestsFile, $stub.TrimStart() + [Environment]::NewLine)
   }
 
-  # Drop obsolete local shortcuts from older installs (Launch.cmd is the only launcher now).
+  # Drop obsolete local shortcuts from older installs (Start Discord Games.cmd is the only launcher now).
   foreach ($legacy in @('Launch.lnk', 'PowerShell7.lnk', 'Discord Game.lnk')) {
     $p = Join-Path $scriptBase $legacy
     if (Test-Path -LiteralPath $p) {
@@ -4426,7 +4426,7 @@ $useMenu = $Menu -or (
 
 if ($useMenu) {
   # Menu draws its own single banner each loop.
-  # Launch.cmd pauses on failure, but closes normally when the user exits.
+  # Start Discord Games.cmd pauses on failure, but closes normally when the user exits.
   Invoke-InteractiveMenu
   return
 }

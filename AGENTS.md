@@ -5,7 +5,7 @@ Living reference. Update when conventions change. Day-to-day user docs stay in
 
 ## Project shape
 
-- Single-script PowerShell tool (`DiscordGames.ps1`) + portable `Launch.cmd` launcher.
+- Single-script PowerShell tool (`DiscordGames.ps1`) + portable `Start Discord Games.cmd` launcher. Release packages place application files and runtime under `app/`; source checkouts keep the script at the root.
 - Windows only. Targets PowerShell 7 (`pwsh`) when present, falls back to Windows PowerShell 5.1.
 - No external PowerShell modules, no NuGet, no npm. Stdlib + .NET only.
 - Runtime state lives under `data\` and `Games\` (both gitignored). Never commit user data.
@@ -15,7 +15,7 @@ Living reference. Update when conventions change. Day-to-day user docs stay in
 
 ```powershell
 # Launch (what users do)
-.\Launch.cmd
+& '.\Start Discord Games.cmd'
 
 # Direct run
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
@@ -250,7 +250,7 @@ with at least one quest — so a stale clipboard won't clobber a good file.
 
 ## Git / commits
 
-- Tracked: `DiscordGames.ps1`, `Launch.cmd`, `README.md`, `HOW_IT_WORKS.md`,
+- Tracked: `DiscordGames.ps1`, `Start Discord Games.cmd`, `README.md`, `HOW_IT_WORKS.md`,
   `AGENTS.md`, `.gitignore`.
 - Ignored: `Your_Quests.json`, `data/`, `Games/`, `*.lnk`, `*.zip`, OS junk.
 - Commit message style: short imperative summary, focus on why.

@@ -4,7 +4,7 @@ Helps Discord **PLAY on Desktop** quests count by running a short activity Disco
 Works offline after you paste your quests export — **no Discord token stored**.
 
 Windows only. For the easiest setup, download a release ZIP, extract it, and
-double-click **`Launch.cmd`**. Release ZIPs include a portable PowerShell 7
+double-click **`Start Discord Games.cmd`**. Release ZIPs include a portable PowerShell 7
 runtime, so users do not need to install PowerShell or Windows Terminal.
 
 For design / internals, see **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**.
@@ -21,9 +21,9 @@ If status never shows, fully quit Discord (tray icon) and reopen.
 
 ### 2. Launch the tool
 
-Double-click **`Launch.cmd`** in the extracted folder.
+Double-click **`Start Discord Games.cmd`** in the extracted folder. This is the only file users need to launch; leave the `app\` folder beside it.
 
-For developers using a source checkout, `Launch.cmd` also detects an installed
+For developers using a source checkout, `Start Discord Games.cmd` also detects an installed
 PowerShell 7 and falls back to the Windows PowerShell included with Windows.
 
 That opens the menu and creates (if missing):
@@ -83,7 +83,7 @@ Accept the quest in Discord first (must be **ENROLLED**), re-import `Your_Quests
 Activity Privacy on; full Discord restart from tray; wait a bit after start.
 
 **Double-clicking `.ps1` opens Notepad?**  
-Normal. Always use **`Launch.cmd`**.
+Normal. Always use **`Start Discord Games.cmd`**.
 
 **Can I run more than one activity?**  
 No — finish the current one or use **[3] Stop**.
@@ -110,7 +110,7 @@ Release downloads already include PowerShell 7 and do not need this step.
 |---------|-----|
 | No PLAY quests | Re-import `Your_Quests.json` (menu [7]); accept quest in Discord; check **[2]** |
 | Status not showing | Activity Privacy; restart Discord from tray |
-| Scripts / policy errors | Use **`Launch.cmd`** (bypasses execution policy) |
+| Scripts / policy errors | Use **`Start Discord Games.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
 | Messy `Games\` folder | Full runs auto-delete stubs; or delete `Games\` anytime |
 
@@ -121,13 +121,15 @@ Release downloads already include PowerShell 7 and do not need this step.
 | Shipped (repo) | Created on first run (yours / local only) |
 |----------------|-------------------------------------------|
 | `DiscordGames.ps1` | `Your_Quests.json` |
-| `Launch.cmd` | `data\` |
+| `Start Discord Games.cmd` | `data\` |
 | `runtime\pwsh\` (release ZIP only) | `Games\` |
 | `README.md` | |
 | `HOW_IT_WORKS.md` | |
 | `.gitignore` | |
 
-Runtime files stay in this folder (nothing under AppData). They’re gitignored so personal data doesn’t get committed.
+Release ZIPs expose only `Start Discord Games.cmd`, a short `README.md`, and `app\`. The script, runtime, technical docs, and generated user data live under `app\`. Source checkouts retain the script at the repository root.
+
+Runtime files stay in the application folder (nothing under AppData). They’re gitignored so personal data doesn’t get committed.
 
 ---
 
@@ -135,7 +137,7 @@ Runtime files stay in this folder (nothing under AppData). They’re gitignored 
 
 ```powershell
 cd path\to\DiscordGames
-.\Launch.cmd
+& '.\Start Discord Games.cmd'
 # or:
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 pwsh -File .\DiscordGames.ps1 -Stop
