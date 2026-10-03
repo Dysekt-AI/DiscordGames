@@ -1997,7 +1997,7 @@ function Write-ActivityHostHta {
   SHOWINTASKBAR="yes"
   SINGLEINSTANCE="no"
   SYSMENU="yes"
-  WINDOWSTATE="$(if ($IsQueue) { 'minimize' } else { 'normal' })"
+  WINDOWSTATE="minimize"
 />
 <style>
   body { font-family: 'Segoe UI', Consolas, monospace; background: #0b0f14; color: #e6edf3; margin: 0; padding: 16px 20px; }
@@ -2028,7 +2028,7 @@ function Write-ActivityHostHta {
 <div class="big" id="big">--</div>
 <div class="pct" id="pct"></div>
 <div class="bar"><div id="bar" style="width:0%"></div></div>
-<div class="note" id="note">Keep this window open. Close it to end the activity early.</div>
+<div class="note" id="note">Minimize to keep running. Close to stop early.</div>
 <div class="btn">
   <button onclick="window.close()">End activity</button>$(if ($IsQueue) { @"
   <button class="skip" onclick="writeSignal('skip')">Skip quest</button>
@@ -2090,8 +2090,7 @@ function tick() {
   }
 }
 
-try { window.resizeTo($(if ($IsQueue) { '520' } else { '440' }), 330); } catch(e) {}
-$(if (-not $IsQueue) { 'try { window.moveTo((screen.width - 440) / 2, (screen.height - 330) / 2); } catch(e) {}' })
+try { window.resizeTo(460, 320); } catch(e) {}
 tick();
 setInterval(tick, 1000);
 $(if ($IsQueue) {
@@ -2123,6 +2122,34 @@ function writeSignal(type) {
   }
   Set-Content -LiteralPath $ScriptPath -Value $content -Encoding UTF8
   return $ScriptPath
+}
+
+function Set-ActivityWindowCompact {
+  param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
+  # HTA dialog windows can ignore JavaScript resizing. Set native bounds too.
+  try {
+    if (-not ('DiscordGames.NativeWindow' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace DiscordGames {
+  public static class NativeWindow {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  }
+}
+'@
+    }
+    $Process.Refresh()
+    $handle = $Process.MainWindowHandle
+    if ($handle -eq [IntPtr]::Zero) { return }
+    [void][DiscordGames.NativeWindow]::ShowWindow($handle, 4)
+    [void][DiscordGames.NativeWindow]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 460, 320, 0x0016)
+    # Minimize without activating or taking focus from the user's application.
+    [void][DiscordGames.NativeWindow]::ShowWindow($handle, 7)
+  } catch {
+    Write-Warn2 'Could not resize the activity window. You can minimize it manually.'
+  }
 }
 
 function Start-ActivityProcess {
@@ -2177,7 +2204,7 @@ function Start-ActivityProcess {
       $p = Start-Process -FilePath $Activity.FullPath `
         -WorkingDirectory $Activity.WorkingDir `
         -ArgumentList "`"$hostHta`"" `
-        -WindowStyle $(if ($IsQueue) { 'Minimized' } else { 'Normal' }) `
+        -WindowStyle Minimized `
         -PassThru
     } elseif ($srcName -eq 'powershell.exe' -or $srcName -eq 'pwsh.exe') {
       # Single-argument string (UseShellExecute) — quote the -File path ourselves
@@ -2211,6 +2238,8 @@ function Start-ActivityProcess {
   if ($null -eq $p -or $p.HasExited) {
     throw "Activity process exited immediately. Host file: $hostFile"
   }
+
+  Set-ActivityWindowCompact -Process $p
 
   $record = [pscustomobject]@{
     Pid             = $p.Id
@@ -3371,7 +3400,7 @@ function Invoke-GameActivityFlow {
   Clear-UiScreen
   Write-Host 'Activity running' -ForegroundColor Magenta
   Write-Host ''
-  Write-Host '  Live countdown is in a separate window (keep that one open).' -ForegroundColor DarkGray
+  Write-Host '  Activity runs minimized. Restore its taskbar window to see the countdown.' -ForegroundColor DarkGray
   Write-Host ''
   if ($QuestName) { Write-Host ("  Quest : {0}" -f $QuestName) -ForegroundColor Gray }
   Write-Host ("  Game  : {0}" -f $record.Game)
