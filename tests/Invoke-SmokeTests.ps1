@@ -106,6 +106,19 @@ try {
     Assert-True ($null -eq (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack })) 'Left on an empty field backs out'
     Send-Keys @((New-Key ([ConsoleKey]::D) 'd'), $left, $enter)
     Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'd' 'Left with text typed does not back out'
+    $k = { param($c) New-Key ([ConsoleKey]([string]$c).ToUpperInvariant()) $c }
+    Send-Keys @((& $k 'a'), (& $k 'b'), (& $k 'c'), $left, $left, (& $k 'x'), $enter)
+    Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'axbc' 'Left moves the cursor and typing inserts there'
+    Send-Keys @((& $k 'a'), (& $k 'b'), (& $k 'c'), (New-Key ([ConsoleKey]::Home)), (New-Key ([ConsoleKey]::Delete)), (New-Key ([ConsoleKey]::End)), (& $k 'd'), $enter)
+    Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'bcd' 'Home + Delete removes the first char, End appends'
+    Send-Keys @((& $k 'a'), (& $k 'b'), (& $k 'c'), $left, (New-Key ([ConsoleKey]::Backspace)), (New-Key ([ConsoleKey]::RightArrow)), (& $k 'z'), $enter)
+    Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'acz' 'Backspace deletes before the cursor; Right moves back'
+    Send-Keys @((& $k 'a'), (New-Key ([ConsoleKey]::Home)), $left, $enter)
+    Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'a' 'Left at the start of typed text stays in the field'
+    $step = Edit-LineBuffer -Text 'ab' -Pos 0 -Key (New-Key ([ConsoleKey]::Backspace))
+    Assert-True ($step.Text -eq 'ab' -and $step.Action -eq 'none') 'Backspace at the start changes nothing'
+    $step = Edit-LineBuffer -Text 'ab' -Pos 2 -Key (New-Key ([ConsoleKey]::Delete))
+    Assert-True ($step.Text -eq 'ab' -and $step.Action -eq 'none') 'Delete at the end changes nothing'
     Send-Keys @($esc)
     Assert-True ($null -eq (Invoke-Prompt { Read-DurationSeconds })) 'Esc backs out of the duration prompt'
     foreach ($backKey in $esc, $left) {

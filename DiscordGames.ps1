@@ -430,37 +430,72 @@ function Wait-ForUserContinue {
 
 function Read-UserText {
   <#
-    Free-text prompt. Returns $null when the user backs out (Esc, Left on an empty field, or
-    b/back/cancel alone when -AllowBack), otherwise the typed line (possibly empty).
+    Free-text prompt with cursor editing (Left/Right, Home/End, Backspace/Delete). Returns
+    $null when the user backs out (Esc, Left on an empty field, or b/back/cancel alone when
+    -AllowBack), otherwise the typed line (possibly empty).
     Callers must store the result in an untyped variable: a [string] one turns $null into ''.
   #>
   param([Parameter(Mandatory)][string]$Prompt, [switch]$AllowBack)
   Write-Host -NoNewline ($Prompt + ' : ')
-  $buffer = New-Object System.Text.StringBuilder
+  $state = [pscustomobject]@{ Text = ''; Pos = 0; Action = 'none' }
+  $startLeft = 0; $startTop = 0; $shown = 0
+  try { $startLeft = [Console]::CursorLeft; $startTop = [Console]::CursorTop } catch {}
   while ($true) {
-    $key = Read-ConsoleKey
-    if ($key.Key -eq [ConsoleKey]::Escape -or ($key.Key -eq [ConsoleKey]::LeftArrow -and $buffer.Length -eq 0)) {
+    $state = Edit-LineBuffer -Text $state.Text -Pos $state.Pos -Key (Read-ConsoleKey)
+    if ($state.Action -eq 'back') {
       if ($AllowBack) { Write-Host ''; return $null }
       continue
     }
-    if ($key.Key -eq [ConsoleKey]::Enter) {
+    if ($state.Action -eq 'enter') {
       Write-Host ''
-      $text = $buffer.ToString()
-      if ($AllowBack -and $text.Trim() -match '^(?i)(b|q|back|cancel|menu|esc|escape)$') { return $null }
-      return $text
+      if ($AllowBack -and $state.Text.Trim() -match '^(?i)(b|q|back|cancel|menu|esc|escape)$') { return $null }
+      return $state.Text
     }
-    if ($key.Key -eq [ConsoleKey]::Backspace) {
-      if ($buffer.Length -gt 0) {
-        [void]$buffer.Remove($buffer.Length - 1, 1)
-        Write-Host -NoNewline "`b `b"
+    if ($state.Action -ne 'edit') { continue }
+    # Repaint the field (blanking leftovers of a longer earlier text) and place the cursor.
+    try {
+      $width = [Console]::BufferWidth
+      [Console]::SetCursorPosition($startLeft, $startTop)
+      $out = $state.Text + (' ' * [Math]::Max(0, $shown - $state.Text.Length))
+      [Console]::Write($out)
+      $shown = $state.Text.Length
+      # Writing past the last buffer row scrolls it; shift the field's origin with it. Use the
+      # last written cell, not CursorTop: a write that exactly fills a row leaves the cursor there.
+      $lastRow = [Console]::BufferHeight - 1
+      if ($out.Length -gt 0) {
+        $overflow = $startTop + [int][Math]::Floor(($startLeft + $out.Length - 1) / $width) - $lastRow
+        if ($overflow -gt 0) { $startTop -= $overflow }
       }
-      continue
-    }
-    $ch = $key.KeyChar
-    if ([char]::IsControl($ch)) { continue }
-    [void]$buffer.Append($ch)
-    Write-Host -NoNewline $ch
+      $abs = $startLeft + $state.Pos
+      $row = $startTop + [int][Math]::Floor($abs / $width)
+      if ($row -gt $lastRow) { [Console]::SetCursorPosition($width - 1, $lastRow) }
+      else { [Console]::SetCursorPosition($abs % $width, $row) }
+    } catch {}
   }
+}
+
+function Edit-LineBuffer {
+  <#
+    Pure line-editor step for Read-UserText. Returns the new Text and cursor Pos, and an Action:
+    'edit' (repaint), 'enter', 'back' (Esc, or Left on an empty field) or 'none'.
+  #>
+  param([string]$Text, [int]$Pos, [System.ConsoleKeyInfo]$Key)
+  $action = 'edit'
+  switch ([string]$Key.Key) {
+    'Escape'     { $action = 'back' }
+    'Enter'      { $action = 'enter' }
+    'LeftArrow'  { if ($Text.Length -eq 0) { $action = 'back' } elseif ($Pos -gt 0) { $Pos-- } else { $action = 'none' } }
+    'RightArrow' { if ($Pos -lt $Text.Length) { $Pos++ } else { $action = 'none' } }
+    'Home'       { $Pos = 0 }
+    'End'        { $Pos = $Text.Length }
+    'Backspace'  { if ($Pos -gt 0) { $Text = $Text.Remove($Pos - 1, 1); $Pos-- } else { $action = 'none' } }
+    'Delete'     { if ($Pos -lt $Text.Length) { $Text = $Text.Remove($Pos, 1) } else { $action = 'none' } }
+    default {
+      if ([char]::IsControl($Key.KeyChar)) { $action = 'none' }
+      else { $Text = $Text.Insert($Pos, [string]$Key.KeyChar); $Pos++ }
+    }
+  }
+  return [pscustomobject]@{ Text = $Text; Pos = $Pos; Action = $action }
 }
 
 #endregion
