@@ -1819,27 +1819,36 @@ function Invoke-QuestPicker {
   }
 }
 
-function Show-QuestsHelp {
-  Write-Host ''
-  Write-Info 'Update Your_Quests.json — copy the response from Discord DevTools:'
-  Write-Host ''
-  foreach ($line in $script:ImportSteps) { Write-Host "  $line" -ForegroundColor DarkGray }
-  Write-Host ''
-  Write-Host "Quests file: $QuestsFile" -ForegroundColor Cyan
+function Get-QuestsHelpRows {
+  # The import screen's text. It is the menu title, because the menu clears the screen
+  # before drawing, so anything printed above it would vanish.
+  param([string]$Intro = '')
+  $rows = @()
+  if ($Intro) { $rows += [pscustomobject]@{ Text = $Intro; Color = 'Green' } }
+  $rows += @(
+    ''
+    [pscustomobject]@{ Text = 'Update Your_Quests.json — copy the response from Discord DevTools:'; Color = 'Cyan' }
+    ''
+  )
+  $rows += @($script:ImportSteps | ForEach-Object { [pscustomobject]@{ Text = "  $_"; Color = 'DarkGray' } })
+  $rows += ''
+  $rows += [pscustomobject]@{ Text = "Quests file: $QuestsFile"; Color = 'Cyan' }
   if (Test-QuestsExportReady) {
     $fi = Get-Item -LiteralPath $QuestsFile
-    Write-Ok ('Ready ({0:N0} KB, updated {1})' -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+    $rows += [pscustomobject]@{ Text = ('Ready ({0:N0} KB, updated {1})' -f ($fi.Length / 1KB), $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm')); Color = 'Green' }
   } else {
-    Write-Warn2 'No quests imported yet — follow the steps above, then choose Import.'
+    $rows += [pscustomobject]@{ Text = 'No quests imported yet — follow the steps above, then choose Import.'; Color = 'Yellow' }
   }
-  Write-Host ''
+  return $rows + @('', 'What do you want to do?')
+}
 
+function Show-QuestsHelp {
+  param([string]$Intro = '')
   $options = @(
     [pscustomobject]@{ Key = '1'; Label = 'Import from clipboard now'; Color = 'Green'; Enabled = $true; Value = 'import' }
-    [pscustomobject]@{ Key = '2'; Label = 'Open folder in Explorer'; Color = 'Cyan'; Enabled = $true; Value = 'open' }
     [pscustomobject]@{ Key = '0'; Label = 'Back'; Color = 'DarkGray'; Enabled = $true; Value = 'back' }
   )
-  $action = Select-FromMenuOptions -Options $options -Title 'What do you want to do?' -AllowBack
+  $action = Select-FromMenuOptions -Options $options -Title (Get-QuestsHelpRows -Intro $Intro) -AllowBack
   if ($action -eq 'import') {
     Write-Host ''
     if (Import-QuestsFromClipboard) {
@@ -1847,8 +1856,6 @@ function Show-QuestsHelp {
       Write-Info 'Quest list refreshed. Use menu [1] to start quest games.'
     }
     Wait-ForUserContinue
-  } elseif ($action -eq 'open') {
-    Start-Process explorer.exe $scriptBase
   }
 }
 
@@ -1922,9 +1929,7 @@ function Get-MainMenuOptions {
 function Invoke-InteractiveMenu {
   $selected = '1'
   if (-not (Test-QuestsExportReady)) {
-    Clear-UiScreen
-    Write-Info 'Welcome! Import your quests to get started.'
-    Show-QuestsHelp
+    Show-QuestsHelp -Intro 'Welcome! Import your quests to get started.'
   }
 
   $titleScript = {

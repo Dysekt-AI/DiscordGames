@@ -183,6 +183,13 @@ try {
   Assert-True ((@(Get-MainMenuOptions -State $idle) | Where-Object { $_.Key -eq '2' }).Label -match 'blocked') 'custom game shows blocked while a stub process runs'
   $script:OrphanBusy = $false; $script:OrphanCheckAt = [datetime]::MinValue
 
+  Write-Host 'Import screen'
+  $helpText = @(ConvertTo-TitleRows (Get-QuestsHelpRows -Intro 'Welcome!') | ForEach-Object { $_.Text }) -join "`n"
+  Assert-True ($helpText -match 'Welcome!') 'first-run intro is part of the import screen'
+  Assert-True ($helpText -match [regex]::Escape('quests/@me')) 'import steps are part of the menu title (not printed and then cleared)'
+  Assert-True ($helpText -match [regex]::Escape($QuestsFile)) 'quests file path is shown'
+  Assert-True ((Get-Command Show-QuestsHelp).Definition -notmatch 'explorer') 'import screen has no duplicate open-folder option (menu [5] does that)'
+
   Write-Host 'Console helpers'
   $link = Format-ConsoleHyperlink -Url 'https://example.com/' -Label 'Example'
   Assert-Equal (Get-VisibleConsoleTextLength $link) 7 'hyperlink escape codes are not counted'
