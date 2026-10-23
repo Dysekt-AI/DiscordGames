@@ -57,13 +57,20 @@ $ErrorActionPreference = 'Stop'
 # Always resolve from the script's own location (portable — never hardcode a user path).
 $scriptBase = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { (Get-Location).Path }
 $DataRoot = Join-Path $scriptBase 'data'
-if ([string]::IsNullOrWhiteSpace($GamesRoot)) { $GamesRoot = Join-Path $scriptBase 'Games' }
+$DefaultGamesRoot = [string]::IsNullOrWhiteSpace($GamesRoot)
+if ($DefaultGamesRoot) { $GamesRoot = Join-Path $scriptBase 'Games' }
 if ([string]::IsNullOrWhiteSpace($QuestsFile)) { $QuestsFile = Join-Path $scriptBase 'Your_Quests.json' }
+# Absolute once, so .NET calls and paths saved in active.json agree with the cmdlets.
+$GamesRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($GamesRoot)
+$QuestsFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($QuestsFile)
 
 # Locally finished PLAY quests (the export stays stale until re-imported from Discord).
 $QuestsCompletedFile = Join-Path $DataRoot 'quests.completed.json'
 # Per-run state: active.json marker, the HTA host, and skip/stop/done flag files.
 $RunDir = Join-Path $DataRoot '.run'
+# Marks a Games\<Game>\ folder as a stub this tool created. Cleanup and the process scan only
+# touch marked folders, so a custom -GamesRoot holding real games is never deleted or killed.
+$StubMarker = '.discordgames-stub'
 
 $script:QuestsCache = $null
 $script:DetectableApps = $null
@@ -119,8 +126,9 @@ function Ensure-ConsoleLayout {
     if ($winW -ne $win.Width -or $winH -ne $win.Height) {
       $ui.WindowSize = New-Object System.Management.Automation.Host.Size $winW, $winH
     }
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
   } catch {}
+  # Separate so a failed resize (small display, some hosts) can't skip UTF-8 output.
+  try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 }
 
 function Format-ConsoleHyperlink {
@@ -228,7 +236,7 @@ function Get-MenuAction {
   if ($c -match '^[aA]$') { return 'all' }
   if ($c -match '^[nN]$') { return 'none' }
   if ($c -match '^\d$') { return "num:$c" }
-  return 'none'
+  return 'noop'   # unmapped key; never 'none', which unchecks every checklist row
 }
 
 function Get-WaitAction {
@@ -785,6 +793,14 @@ function ConvertTo-HtmlSafe {
   return $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;').Replace("'", '&#39;')
 }
 
+function ConvertTo-JsString {
+  # Body of a double-quoted JS string inside an HTA <script>. Escapes backslash and quotes,
+  # flattens line breaks, and writes '<' as \x3c so a name can never close the script tag.
+  param([string]$Text)
+  if ($null -eq $Text) { return '' }
+  return ($Text.Replace('\', '\\').Replace('"', '\"').Replace("'", "\'").Replace('<', '\x3c') -replace '[\r\n]|\p{Zl}|\p{Zp}', ' ')
+}
+
 function Get-RunPath([string]$Name) { Join-Path $RunDir $Name }
 
 function Get-RunFlag {
@@ -825,8 +841,12 @@ function New-ActivityExecutable {
   if (-not [IO.Path]::GetFullPath($fullExe).StartsWith([IO.Path]::GetFullPath($gameRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw "Refusing detectable path outside the game folder: $DetectablePath"
   }
+  if ((Test-Path -LiteralPath $gameRoot) -and -not (Test-StubFolder $gameRoot)) {
+    throw "Refusing to use '$gameRoot': it exists and was not created by Discord Games."
+  }
   $fullDir = Split-Path -Parent $fullExe
   New-Item -ItemType Directory -Force -Path $fullDir | Out-Null
+  Set-Content -LiteralPath (Join-Path $gameRoot $StubMarker) -Value 'Created by Discord Games; safe to delete.'
   Copy-Item -Force -Path (Resolve-SourceBinary) -Destination $fullExe
   Unblock-File -Path $fullExe -ErrorAction SilentlyContinue
 
@@ -855,6 +875,8 @@ function Write-ActivityHostHta {
   $gameHtml = ConvertTo-HtmlSafe $GameName
   $exeHtml = ConvertTo-HtmlSafe $DetectablePath
   $questHtml = ConvertTo-HtmlSafe $QuestName
+  $gameJs = ConvertTo-JsString $GameName
+  $hasQuestJs = if ([string]::IsNullOrEmpty($QuestName)) { 'false' } else { 'true' }
   if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Force -Path $RunDir | Out-Null }
   $flagDirJs = ([IO.Path]::GetFullPath($RunDir)).Replace('\', '\\')
 
@@ -915,7 +937,7 @@ function Write-ActivityHostHta {
 $buttons
 </div>
 <script>
-var gameName = "$gameHtml";
+var gameName = "$gameJs";
 var runId = "$RunId";
 var durationSeconds = $DurationSeconds;
 var endsEpoch = $EndsAtMs;
@@ -924,7 +946,7 @@ var endsAt = null;
 var finished = false;
 if (durationSeconds > 0 && endsEpoch > 0) { endsAt = new Date(endsEpoch); }
 else if (durationSeconds > 0) { endsAt = new Date(startedAt + durationSeconds * 1000); }
-if ("$questHtml") { document.getElementById("questRow").style.display = ""; }
+if ($hasQuestJs) { document.getElementById("questRow").style.display = ""; }
 
 function fmt(sec) {
   if (sec < 0) sec = 0;
@@ -1015,15 +1037,35 @@ function Read-ActivityMarker {
   try { return (Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
 }
 
+function Test-StubFolder([string]$Path) {
+  return (Test-Path -LiteralPath (Join-Path $Path $StubMarker))
+}
+
 function Get-GamesRootProcesses {
   # Full process scan: only used by the start gate, Stop-Activity and stub cleanup.
+  # Only processes running from a marked stub folder count; anything else under GamesRoot is
+  # not ours.
   $prefix = [IO.Path]::GetFullPath($GamesRoot).TrimEnd('\') + '\'
-  return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+  $owned = @{}
+  return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    if (-not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) { return $false }
+    $top = $_.ExecutablePath.Substring($prefix.Length).Split('\')[0]
+    if (-not $owned.ContainsKey($top)) { $owned[$top] = Test-StubFolder (Join-Path $prefix $top) }
+    return $owned[$top]
+  })
+}
+
+function Remove-StaleStubs {
+  # Startup cleanup: delete marked stub folders left by earlier runs when nothing is running.
+  if ((Get-ActivityState).Running -or @(Get-GamesRootProcesses).Count -gt 0) { return }
+  Get-ChildItem -LiteralPath $GamesRoot -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-StubFolder $_.FullName } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Remove-GameStub {
-  # Delete Games\<Game>\ unless something still runs from it. Never leaves GamesRoot.
+  # Delete Games\<Game>\ unless something still runs from it. Never leaves GamesRoot and
+  # never touches a folder without the stub marker.
   param($Record)
   $root = [string]$Record.GameRoot
   if ([string]::IsNullOrWhiteSpace($root)) { return }
@@ -1031,7 +1073,7 @@ function Remove-GameStub {
     $gamesNorm = [IO.Path]::GetFullPath($GamesRoot).TrimEnd('\')
     $rootNorm = [IO.Path]::GetFullPath($root).TrimEnd('\')
     if (-not $rootNorm.StartsWith($gamesNorm + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
-    if (-not (Test-Path -LiteralPath $rootNorm)) { return }
+    if (-not (Test-StubFolder $rootNorm)) { return }
     Start-Sleep -Milliseconds 250   # let the just-exited host release its file handles
     $busy = @(Get-GamesRootProcesses | Where-Object { $_.ExecutablePath.StartsWith($rootNorm + '\', [StringComparison]::OrdinalIgnoreCase) })
     if ($busy.Count -gt 0) { return }
@@ -1343,7 +1385,7 @@ function Wait-SingleRun {
   }
   Write-Host ''
   Write-Host '  Enter / B / Esc  = return to menu  (activity keeps running)' -ForegroundColor Yellow
-  Write-Host '  [3] Stop         = kill activity early' -ForegroundColor DarkGray
+  Write-Host '  Stop early       = return to menu, then [3] Stop' -ForegroundColor DarkGray
   Write-Host ''
 
   $result = Wait-WithControls -Record $Record -Until $until -Mode Detach -ShowCountdown -TotalSeconds ([int]$Record.DurationSeconds)
@@ -1743,6 +1785,12 @@ function Initialize-Workspace {
   foreach ($d in $DataRoot, $GamesRoot) {
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
   }
+  # The default Games\ folder belongs to this tool: adopt stubs made before the marker existed.
+  if ($DefaultGamesRoot) {
+    Get-ChildItem -LiteralPath $GamesRoot -Directory -ErrorAction SilentlyContinue |
+      Where-Object { -not (Test-StubFolder $_.FullName) } |
+      ForEach-Object { Set-Content -LiteralPath (Join-Path $_.FullName $StubMarker) -Value 'Created by Discord Games; safe to delete.' -ErrorAction SilentlyContinue }
+  }
   if (-not (Test-Path -LiteralPath $QuestsFile)) {
     [IO.File]::WriteAllText($QuestsFile, "{`n  `"quests`": []`n}`n")
   }
@@ -1761,11 +1809,7 @@ Ensure-ConsoleLayout
 $script:BannerRows = New-BannerRows
 
 # Finish any run that ended while this tool was closed, then clear leftover stubs.
-$startupState = Get-ActivityState
-if (-not $startupState.Running -and @(Get-GamesRootProcesses).Count -eq 0) {
-  Get-ChildItem -LiteralPath $GamesRoot -Directory -ErrorAction SilentlyContinue |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-}
+Remove-StaleStubs
 
 if ($Stop) {
   [void](Stop-Activity)

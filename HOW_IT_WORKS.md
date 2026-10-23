@@ -63,13 +63,13 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 1. Discord publishes detectable apps: `https://discord.com/api/applications/detectable`.
 2. Each Windows entry lists executable path **suffixes** (e.g. `win64/...shipping.exe`).
 3. The tool resolves a game (quest app name or free-text search), prefers shipping/client binaries over launchers / anti-cheat stubs (`Get-PreferredExecutable`), copies `mshta.exe` to `Games\<GameName>\<suffix>`, and launches it on `data\.run\activity-host.hta`.
-4. After any run ends, `Games\<GameName>\` is deleted (cheap to recreate). Leftovers are also cleared at startup when nothing is running.
+4. Each stub folder gets a `.discordgames-stub` marker. After any run ends, `Games\<GameName>\` is deleted (cheap to recreate); marked leftovers are also cleared at startup when nothing is running. Folders without the marker are never deleted, reused, or scanned, so a custom `-GamesRoot` that holds real games is safe.
 
 `mshta.exe` is the only host: a renamed `powershell.exe`/`cmd.exe` console loses foreground to Windows Terminal, so Discord never sees it. If `mshta.exe` is missing the tool stops with a clear error.
 
 **Discord requirement:** Activity Privacy → show current activity. Process-based detection only; no heartbeats spoofed.
 
-**Concurrency:** only one activity at a time. The start gate (`Test-ActivityBusy`) checks the marker and scans for anything running under `Games\`.
+**Concurrency:** only one activity at a time. The start gate (`Test-ActivityBusy`) checks the marker and scans for anything running from a marked stub folder under `Games\`.
 
 ---
 
@@ -127,7 +127,7 @@ The queue is driven by the open PowerShell session — close it to cancel the qu
 |-----|----------|
 | **[1]** | Checklist of playable quests → Start (1 or queue) / Hide / Back |
 | **[2]** | Custom game activity |
-| **[3]** | Stop activity (also cleans orphans under `Games\`) |
+| **[3]** | Stop activity (also stops orphans running from marked stub folders) |
 | **[4]** | Guided import / refresh from clipboard |
 | **[5]** | Open tool folder |
 | **[6]** | Credits |

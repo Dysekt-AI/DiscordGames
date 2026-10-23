@@ -65,9 +65,11 @@ That’s the whole loop: **import → [1] → wait → claim**.
 | Key | What |
 |-----|------|
 | **[1]** | **Main feature** — start or hide PLAY quests |
+| **[2]** | Custom game activity (any detectable game) |
 | **[3]** | Stop the current activity early |
-| **[6]** | Guided import / refresh quests |
-| **[9]** | More: browse, custom activity, search, quick import, folder, credits |
+| **[4]** | Guided import / refresh quests |
+| **[5]** | Open the tool folder |
+| **[6]** | Credits |
 | **[0]** | Exit |
 
 **Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **Left / B / Esc** always go back · number shortcuts
@@ -112,7 +114,7 @@ Release downloads already include PowerShell 7 and do not need this step.
 | Status not showing | Activity Privacy; restart Discord from tray |
 | Scripts / policy errors | Use **`Start Discord Games.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
-| Messy `Games\` folder | Stubs are deleted after every run; or delete `Games\` anytime |
+| Messy `Games\` folder | Stubs are cleaned up after runs when no process is using them; or delete `Games\` anytime |
 
 ---
 

@@ -81,6 +81,8 @@ try {
   Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::Escape)) ) 'back' 'Esc = back'
   Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::W) 'w')) 'up' 'W = up'
   Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::Spacebar) ' ')) 'toggle' 'Space = toggle'
+  Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::N) 'n')) 'none' 'N = uncheck all'
+  Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::Tab) "`t")) 'noop' 'unmapped key does not uncheck all'
   Assert-Equal (Get-WaitAction (New-Key ([ConsoleKey]::S) 's') 'Queue') 'skip' 'S skips in queue'
   Assert-Equal (Get-WaitAction (New-Key ([ConsoleKey]::Q) 'q') 'Queue') 'stop' 'Q stops queue'
   Assert-Equal (Get-WaitAction (New-Key ([ConsoleKey]::C) ([char]3) $true) 'Queue') 'stop' 'Ctrl+C stops queue'
@@ -104,6 +106,12 @@ try {
   Assert-True ($html -match 'finish\("done"\)') 'natural end writes the done flag'
   Assert-True ($html -notmatch 'Skip quest') 'no Skip button outside a queue'
   Assert-True ($html -match 'End activity') 'single run has End activity'
+  Assert-True ($html -match 'var gameName = "A\\x3cb>&\\"c";') 'game name is JS-escaped in the script, not HTML-escaped'
+  [void](Write-ActivityHostHta -Path $hta -GameName 'Back\slash "Q"' -DetectablePath 'x.exe' -RunId 'r')
+  $html = Get-Content -LiteralPath $hta -Raw
+  Assert-True ($html -match 'var gameName = "Back\\\\slash \\"Q\\"";') 'backslash and quotes cannot break the JS string'
+  Assert-True ($html -match 'if \(false\)') 'no quest row without a quest name'
+  Assert-Equal (ConvertTo-JsString ("a`r`nb" + [char]0x2028 + 'c')) 'a  b c' 'line breaks cannot end the JS string'
   [void](Write-ActivityHostHta -Path $hta -GameName 'G' -DetectablePath 'x.exe' -RunId 'r' -IsQueue)
   $html = Get-Content -LiteralPath $hta -Raw
   Assert-True ($html -match 'Skip quest' -and $html -match 'Exit queue') 'queue run has Skip and Exit buttons'
@@ -112,14 +120,15 @@ try {
   Write-Host 'Run reconcile'
   $dead = Start-Process cmd.exe -ArgumentList '/c', 'exit' -PassThru -WindowStyle Hidden
   $dead.WaitForExit()
-  function New-FakeRun([string]$RunId, [string]$QuestId) {
+  function New-FakeRun([string]$RunId, [string]$QuestId, [int]$ProcessId = $dead.Id, [string]$ExeName = 'x.exe', [long]$EndsAtMs = 0) {
     $stubDir = Join-Path $GamesRoot 'Test Game'
     New-Item -ItemType Directory -Force -Path (Join-Path $stubDir 'win64') | Out-Null
-    Set-Content -LiteralPath (Join-Path $stubDir 'win64\x.exe') -Value 'x'
+    Set-Content -LiteralPath (Join-Path $stubDir "win64\$ExeName") -Value 'x'
+    Set-Content -LiteralPath (Join-Path $stubDir $StubMarker) -Value 'x'
     New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
     Save-Json -Path (Get-RunPath 'active.json') -Object ([pscustomobject]@{
-      RunId = $RunId; Pid = $dead.Id; Game = 'Test Game'; ExePath = (Join-Path $stubDir 'win64\x.exe')
-      GameRoot = $stubDir; EndsAtMs = 0; QuestId = $QuestId; QuestName = 'Fake'; QuestApp = 'Test Game'
+      RunId = $RunId; Pid = $ProcessId; Game = 'Test Game'; ExePath = (Join-Path $stubDir "win64\$ExeName")
+      GameRoot = $stubDir; EndsAtMs = $EndsAtMs; QuestId = $QuestId; QuestName = 'Fake'; QuestApp = 'Test Game'
     })
     return $stubDir
   }
@@ -142,6 +151,57 @@ try {
   $stub = New-FakeRun 'run-closed' 'q-fake-closed'
   [void](Get-ActivityState)
   Assert-True (-not ((Get-LocalCompletedQuestIds) -contains 'q-fake-closed')) 'closed window (no done flag) is not completion'
+
+  # A host still alive past its end ran the full duration: complete it and stop it.
+  $live = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 60 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
+  try {
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    [void](New-FakeRun 'run-live-early' 'q-fake-early' -ProcessId $live.Id -ExeName 'cmd.exe' -EndsAtMs ($nowMs + 60000))
+    $state = Get-ActivityState
+    Assert-True $state.Running 'live host before its end is running'
+    Assert-True (-not ((Get-LocalCompletedQuestIds) -contains 'q-fake-early')) 'live host before its end is not completion'
+
+    $stub = New-FakeRun 'run-live' 'q-fake-live' -ProcessId $live.Id -ExeName 'cmd.exe' -EndsAtMs ($nowMs - 5000)
+    $state = Get-ActivityState
+    Assert-True (-not $state.Running) 'live host past its end is no longer running'
+    Assert-True ((Get-LocalCompletedQuestIds) -contains 'q-fake-live') 'live host past its end marks the quest complete'
+    Assert-True ($live.WaitForExit(5000)) 'live host past its end is stopped'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'active.json'))) 'marker removed after elapsed run'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'done.flag'))) 'done flag cleared after elapsed run'
+    Assert-True (-not (Test-Path -LiteralPath $stub)) 'stub removed after elapsed run'
+  } finally {
+    if (-not $live.HasExited) { Stop-Process -Id $live.Id -Force -ErrorAction SilentlyContinue }
+  }
+
+  # Only folders this tool marked as stubs are cleaned up or scanned; real games are left alone.
+  $made = New-ActivityExecutable -DetectablePath 'win64/marked.exe' -GameName 'Marked Game' -AppId '1'
+  Assert-True (Test-StubFolder $made.GameRoot) 'new stub folder is marked'
+  $realDir = Join-Path $GamesRoot 'Real Game'
+  New-Item -ItemType Directory -Force -Path $realDir | Out-Null
+  $realExe = Join-Path $realDir 'real.exe'
+  Copy-Item "$env:SystemRoot\System32\cmd.exe" $realExe
+  $real = Start-Process $realExe -ArgumentList '/c', 'ping -n 60 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
+  try {
+    Assert-True (@(Get-GamesRootProcesses | Where-Object { $_.ProcessId -eq $real.Id }).Count -eq 0) 'process in an unmarked folder is not ours'
+    Assert-True (-not (Test-ActivityBusy)) 'unmarked process does not block a start'
+  } finally {
+    Stop-Process -Id $real.Id -Force -ErrorAction SilentlyContinue
+    [void]$real.WaitForExit(5000)
+  }
+  Remove-StaleStubs
+  Assert-True (-not (Test-Path -LiteralPath $made.GameRoot)) 'startup cleanup removes marked stubs'
+  Assert-True (Test-Path -LiteralPath $realExe) 'startup cleanup keeps unmarked folders'
+  Assert-Throws { New-ActivityExecutable -DetectablePath 'real.exe' -GameName 'Real Game' -AppId '2' } 'a stub never reuses an unmarked folder'
+  Assert-True ((Get-Item -LiteralPath $realExe).Length -eq (Get-Item "$env:SystemRoot\System32\cmd.exe").Length) 'unmarked exe is not overwritten'
+  Remove-GameStub ([pscustomobject]@{ GameRoot = $realDir })
+  Assert-True (Test-Path -LiteralPath $realExe) 'run cleanup keeps unmarked folders'
+  Remove-Item -LiteralPath $realDir -Recurse -Force
+
+  $legacy = Join-Path $GamesRoot 'Legacy Stub'
+  New-Item -ItemType Directory -Force -Path $legacy | Out-Null
+  Initialize-Workspace
+  Assert-True (Test-StubFolder $legacy) 'default Games folder adopts stubs from older versions'
+  Remove-Item -LiteralPath $legacy -Recurse -Force
 
   Set-Content -LiteralPath (Get-RunPath 'skip.flag') -Value 'x'
   Assert-Equal (Get-RunFlag) 'skip' 'skip flag detected'

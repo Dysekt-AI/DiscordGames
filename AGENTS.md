@@ -135,6 +135,8 @@ Dot-source the script (loads functions only) and call the function under test:
 
 ```powershell
 . .\DiscordGames.ps1
+$hta = Join-Path $env:TEMP 'dg-test.hta'
+$stubExe = Join-Path $env:TEMP 'dg-test-x.exe'
 Write-ActivityHostHta -Path $hta -GameName 'Stalzone' -DetectablePath 'win64/x.exe' `
   -RunId 'abc' -DurationSeconds 60 -EndsAtMs ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 60000)
 Copy-Item "$env:SystemRoot\System32\mshta.exe" $stubExe
@@ -155,7 +157,7 @@ huge).
   countdown ends. `Complete-ActivityRun` is the only writer of local completion and is
   idempotent; `Get-ActivityState` reconciles dead runs and completes runs still alive 3 s
   past their end (`Complete-ElapsedRun`).
-- `Stop-Activity` kills the marker PID, its children, and anything under `GamesRoot`.
+- `Stop-Activity` kills the marker PID, its children, and anything running from a marked stub folder (`$StubMarker`) under `GamesRoot`. Cleanup only deletes marked folders.
 - Queue (`Invoke-QuestRun`): random 30–60 s gaps, `S` skip, `Q`/`Esc`/`Left`/`B` exit; the HTA
   Skip/Exit buttons write flag files polled by `Wait-WithControls` (flags are checked before
   the process-exit check). Skipped / stopped runs are never marked complete. See
@@ -219,7 +221,7 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 |---------|-----------|
 | Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
 | Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames` |
-| Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Resolve-SourceBinary` |
+| Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Remove-StaleStubs`, `Test-StubFolder`, `Resolve-SourceBinary` |
 | Launch + wait | `Start-Activity`, `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta`, `Hide-ActivityWindow` |
 | Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
 | Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity` |
