@@ -30,7 +30,7 @@ That opens the menu and creates (if missing):
 
 | File / folder | Purpose |
 |---------------|---------|
-| `Your_Quests.json` | Your Discord quest list (import via menu [7] or paste) |
+| `Your_Quests.json` | Your Discord quest list (import via menu [4] or paste) |
 | `data\` | Tool state (safe to delete) |
 | `Games\` | Temporary stubs (auto-cleaned) |
 
@@ -42,11 +42,11 @@ That opens the menu and creates (if missing):
 2. Filter: **`quests/@me`**
 3. Open Quests (or refresh) until that request appears
 4. Click it → **Response** → copy all JSON
-5. Choose **[6] Import / refresh quests → Import from clipboard now**.
+5. Choose **[4] Import / refresh quests → Import from clipboard now**.
 
 You're just reading a request Discord's client already made — no action taken on your part.
 
-First launch shows these steps automatically. Menu **[6]** opens them again anytime. Single-quest duration is calculated automatically; no duration entry is required.
+First launch shows these steps automatically. Menu **[4]** opens them again anytime. Single-quest duration is calculated automatically; no duration entry is required.
 
 ### 4. Run a quest
 
@@ -77,7 +77,7 @@ That’s the whole loop: **import → [1] → wait → claim**.
 ## Common questions
 
 **Nothing on [1]?**  
-Accept the quest in Discord first (must be **ENROLLED**), re-import `Your_Quests.json` (menu [7]), try **[2]**.
+Accept the quest in Discord first (must be **ENROLLED**), then re-import `Your_Quests.json` (menu [4]).
 
 **Discord doesn’t show Playing…?**  
 Activity Privacy on; full Discord restart from tray; wait a bit after start.
@@ -89,7 +89,7 @@ Normal. Always use **`Start Discord Games.cmd`**.
 No — finish the current one or use **[3] Stop**.
 
 **Queue (2+ quests)?**  
-Keep the PowerShell window open; you can minimize it. Quests start automatically with 30–60 seconds between games and a 30-second run buffer. Queue activity windows start minimized; if Discord stops counting, restore the activity window.
+Keep the PowerShell window open; you can minimize it. Quests start automatically with 30–60 seconds between games and a 30-second run buffer. Activity windows start minimized (restoring one shows a small 330×175 window); if Discord stops counting, restore it.
 
 **Share this folder?**  
 Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone exports their own.
@@ -108,11 +108,11 @@ Release downloads already include PowerShell 7 and do not need this step.
 
 | Problem | Fix |
 |---------|-----|
-| No PLAY quests | Re-import `Your_Quests.json` (menu [7]); accept quest in Discord; check **[2]** |
+| No PLAY quests | Re-import `Your_Quests.json` (menu [4]); accept the quest in Discord |
 | Status not showing | Activity Privacy; restart Discord from tray |
 | Scripts / policy errors | Use **`Start Discord Games.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
-| Messy `Games\` folder | Full runs auto-delete stubs; or delete `Games\` anytime |
+| Messy `Games\` folder | Stubs are deleted after every run; or delete `Games\` anytime |
 
 ---
 

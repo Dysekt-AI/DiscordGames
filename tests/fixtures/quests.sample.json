@@ -1,0 +1,114 @@
+{
+  "quests": [
+    {
+      "id": "q-play-2098",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2098-01-01T00:00:00+00:00",
+        "application": { "id": "1001", "name": "Zulu Game" },
+        "messages": { "quest_name": "Zulu Quest" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 900 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00", "progress": { "PLAY_ON_DESKTOP": { "value": 300 } } }
+    },
+    {
+      "id": "q-play-2099",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1002", "name": "Alpha Game" },
+        "messages": { "quest_name": "Alpha Quest" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-not-enrolled",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1003", "name": "Not Enrolled Game" },
+        "messages": { "quest_name": "Not Enrolled" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": null
+    },
+    {
+      "id": "q-completed",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1004", "name": "Completed Game" },
+        "messages": { "quest_name": "Completed" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00", "completed_at": "2025-02-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-claimed",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1005", "name": "Claimed Game" },
+        "messages": { "quest_name": "Claimed" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00", "claimed_at": "2025-02-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-expired",
+      "config": {
+        "starts_at": "2019-01-01T00:00:00+00:00",
+        "expires_at": "2020-01-02T00:00:00+00:00",
+        "application": { "id": "1006", "name": "Expired Game" },
+        "messages": { "quest_name": "Expired" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2019-06-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-not-started",
+      "config": {
+        "starts_at": "2098-06-01T00:00:00+00:00",
+        "expires_at": "2099-12-31T00:00:00+00:00",
+        "application": { "id": "1007", "name": "Future Game" },
+        "messages": { "quest_name": "Future" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-watch",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1008", "name": "Watch Game" },
+        "messages": { "quest_name": "Watch" },
+        "task_config_v2": { "tasks": { "WATCH_VIDEO": { "type": "WATCH_VIDEO", "target": 60 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-discord-app",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1009", "name": "Discord" },
+        "messages": { "quest_name": "Discord Shell" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00" }
+    },
+    {
+      "id": "q-no-app",
+      "config": {
+        "starts_at": "2020-01-01T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "application": { "id": "1010", "name": "" },
+        "messages": { "quest_name": "No App" },
+        "task_config_v2": { "tasks": { "PLAY_ON_DESKTOP": { "type": "PLAY_ON_DESKTOP", "target": 600 } } }
+      },
+      "user_status": { "enrolled_at": "2025-01-01T00:00:00+00:00" }
+    }
+  ]
+}

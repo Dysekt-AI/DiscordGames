@@ -7,7 +7,7 @@ quests.json
 data/
 Games/
 
-# Legacy shortcuts from older installs (Launch.cmd is the launcher now)
+# Local shortcuts
 *.lnk
 
 # Local release packages (upload via GitHub Releases, don't commit)

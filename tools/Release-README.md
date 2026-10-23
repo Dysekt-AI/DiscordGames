@@ -9,7 +9,7 @@ PowerShell 7 is included; no installation is required.
 
 For multiple quests, the next game starts automatically. You may minimize the
 main window, but keep it open until the queue finishes. Activity windows start
-minimized and restore to a compact 460×320 window; restore the activity window
+minimized and restore to a compact 330×175 window; restore the activity window
 if Discord isn't counting.
 
 Runs include a 30-second safety buffer, with 30–60 seconds between games.

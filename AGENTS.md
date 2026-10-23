@@ -29,8 +29,17 @@ $null = [System.Management.Automation.Language.Parser]::ParseFile(
 "errs=$(@($errs).Count)"
 ```
 
-There is no Pester test suite. Verify changes by launching the menu and walking
-the affected path. For activity-host changes, see "Testing activity host" below.
+```powershell
+# Smoke tests (no Pester): copies the script to a temp dir and dot-sources it
+pwsh -NoProfile -File .	ests\Invoke-SmokeTests.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .	ests\Invoke-SmokeTests.ps1   # 5.1 too
+```
+
+The tests cover pure logic and run reconciliation. Verify UI changes by launching the
+menu and walking the affected path (conhost and Windows Terminal). Dot-sourcing the
+script loads functions without starting the menu (guard at the top of Main) — keep side
+effects out of the function/param section. The script must stay PowerShell 5.1 compatible
+(no `??`, `?.`, ternary, `&&`).
 
 ## File encoding (important)
 
@@ -94,17 +103,13 @@ The tool copies a built-in Windows binary to `Games\<Game>\<detectable-suffix>`
 and launches it so Discord matches the running process's exe path suffix and
 shows the activity. See [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for the detection flow.
 
-### Host binary order (Resolve-SourceBinary)
+### Host binary (Resolve-SourceBinary)
 
-1. `mshta.exe` (preferred) — GUI window owned by the renamed process; works
-   even when Windows Terminal is the default console host (WT steals foreground
-   from console-based hosts like `powershell.exe`, breaking Discord detection).
-2. `powershell.exe` — own console via `Start-Process`; fallback when mshta is
-   unavailable.
-3. `cmd.exe` — last resort; wraps the PowerShell UI host.
-
-`New-ActivityExecutable` always re-copies the chosen binary over the stub on
-each launch, so old `powershell.exe` stubs auto-upgrade to `mshta.exe`.
+`mshta.exe` only (System32, then SysWOW64); the tool throws a clear error if it is missing.
+It gives the renamed process a real GUI window, so Discord's foreground-window detection
+matches it even when Windows Terminal is the default console host. A renamed
+`powershell.exe` / `cmd.exe` console loses foreground to Windows Terminal, which is why
+there is no console fallback. `New-ActivityExecutable` re-copies the binary on every launch.
 
 ### HTA host UI (mshta.exe path)
 
@@ -126,80 +131,35 @@ constraints in mind when editing:
 
 ### Testing activity host in isolation
 
-Don't dot-source the full script (it launches the interactive menu). Extract
-the function under test into a standalone `.ps1` and call it directly:
+Dot-source the script (loads functions only) and call the function under test:
 
 ```powershell
-# 1. Generate the HTA with the exact failing values
-Write-ActivityHostHta -ScriptPath $htaPath -GameName 'Stalzone' `
-  -DetectablePath 'win64/stalzoneclient-win64-shipping.exe' `
-  -DurationSeconds 965 -EndsAtIso '2026-07-20T23:51:48.7643199-04:00' `
-  -QuestName 'STALZONE'
-
-# 2. Copy mshta.exe to a renamed stub and launch it
+. .\DiscordGames.ps1
+Write-ActivityHostHta -Path $hta -GameName 'Stalzone' -DetectablePath 'win64/x.exe' `
+  -RunId 'abc' -DurationSeconds 60 -EndsAtMs ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 60000)
 Copy-Item "$env:SystemRoot\System32\mshta.exe" $stubExe
-$p = Start-Process -FilePath $stubExe -ArgumentList "`"$htaPath`"" -PassThru
-Start-Sleep -Milliseconds 3000
-$p.Refresh()
-# Process should be alive with ProcessName = the detectable exe leaf name
+Start-Process $stubExe -ArgumentList "`"$hta`"" -WindowStyle Minimized -PassThru
 ```
+
+⚠️ Never call `ShowWindow` / `SetWindowPos` on `Process.MainWindowHandle` for the host: it is
+a hidden helper window and touching it freezes the page's timers. `Hide-ActivityWindow`
+finds the real "HTML Application Host Window Class" window instead. The page sizes itself
+with `window.resizeTo` (do not add `WINDOWSTATE="minimize"` — it makes the restored size
+huge).
 
 ## Concurrency / lifecycle
 
-- Only one activity at a time. `Write-ActivityBusyMessage` / `Test-ActivityRunning`
-  gate new starts.
-- Auto-close timer (`Start-ActivityAutoClose`) is a hidden PowerShell process
-  that sleeps, then force-stops the activity PID and marks the quest complete
-  locally. It operates on PID + `GamesRoot` path scanning — host-binary agnostic.
-- `Stop-ActivityProcesses` kills the activity PID and any children, plus a
-  fallback scan of anything running from under `GamesRoot`.
-- `Remove-GameActivityFiles` deletes `Games\<Game>\` after a finished run, but
-  only if no process is still running from that folder.
-
-## Queue controls
-
-Quest queues (`Invoke-QuestPlayQueue`) run a sequence of activities with random
-3–7 minute gaps between them. The queue is driven by the PowerShell console
-window — closing it cancels the queue (in-flight activity may continue until
-its timer/stop).
-
-### Controls (during a quest and during gaps)
-
-| Action | Keyboard | HTA button |
-|--------|----------|------------|
-| Skip current quest (advance to next) | `S` | Skip quest |
-| Exit entire queue | `Q` / `Esc` / `Left` / `B` | Exit queue |
-| End activity only (no queue advance) | — | End activity |
-
-Skipped and stopped quests are **never** marked complete locally — only quests
-that run to their scheduled end (`Wait-ActivityProcessExit` returns `$true`)
-get `Add-LocalCompletedQuest`.
-
-### Signal files (HTA → queue loop)
-
-The HTA runs in a separate process (`mshta.exe`) and cannot directly signal the
-PowerShell queue loop. Instead, HTA buttons write flag files via
-`ActiveXObject("Scripting.FileSystemObject")`:
-
-| File | Meaning |
-|------|---------|
-| `data\.queue\skip.flag` | Skip current quest |
-| `data\.queue\stop.flag` | Exit entire queue |
-
-The queue loop polls these via `Get-QueueSignal` every 250ms during
-`Wait-ActivityProcessExit -AllowQueueControl` and during gap waits.
-`Clear-QueueSignals` is called at queue start, before each quest, and after
-each quest/gap to prevent stale signals.
-
-### Key functions
-
-| Concern | Functions |
-|---------|-----------|
-| Signal files | `Get-QueueSignalDir`, `Set-QueueSignal`, `Get-QueueSignal`, `Clear-QueueSignals` |
-| Queue loop | `Invoke-QuestPlayQueue` |
-| Wait with controls | `Wait-ActivityProcessExit -AllowQueueControl` |
-| HTA queue buttons | `Write-ActivityHostHta -IsQueue` (adds Skip/Exit buttons + `writeSignal` JS) |
-| Thread IsQueue | `Start-GameActivitySilent -IsQueue` → `Start-ActivityProcess -IsQueue` → `Write-ActivityHostHta -IsQueue` |
+- One activity at a time: `Test-ActivityBusy` gates every start.
+- No background timer process. Per-run state lives in `data\.run\` (`active.json`,
+  `activity-host.hta`, `done/skip/stop.flag`). The HTA writes `done.flag` (run id) when its
+  countdown ends. `Complete-ActivityRun` is the only writer of local completion and is
+  idempotent; `Get-ActivityState` reconciles dead runs and completes runs still alive 3 s
+  past their end (`Complete-ElapsedRun`).
+- `Stop-Activity` kills the marker PID, its children, and anything under `GamesRoot`.
+- Queue (`Invoke-QuestRun`): random 30–60 s gaps, `S` skip, `Q`/`Esc`/`Left`/`B` exit; the HTA
+  Skip/Exit buttons write flag files polled by `Wait-WithControls` (flags are checked before
+  the process-exit check). Skipped / stopped runs are never marked complete. See
+  [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for the full lifecycle.
 
 ## Privacy / safety
 
@@ -222,14 +182,14 @@ each quest/gap to prevent stale signals.
 ## Quests import flow
 
 `Your_Quests.json` is a Discord `quests/@me` API response. One import method,
-documented in `Show-QuestsHelp` (menu [6]):
+documented in `Show-QuestsHelp` (menu [4]):
 
 ### Network tab (passive observation, no token handling)
 
 1. `Ctrl+Shift+I` → Network tab, filter `quests/@me`
 2. Open Quests tab / refresh until request appears
 3. Click request → Response → Copy all JSON
-4. Either paste into `Your_Quests.json` manually, or use menu [7]
+4. Either paste into `Your_Quests.json` manually, or use menu [4] → Import
 
 The user is a passive observer reading a request Discord's own client already
 made. No token is read, no API call is initiated from the user's side.
@@ -238,20 +198,17 @@ made. No token is read, no API call is initiated from the user's side.
 
 | Concern | Functions |
 |---------|-----------|
-| Clipboard import | `Import-QuestsFromClipboard` (reads, validates, backs up, saves) |
-| JSON validation | `Test-QuestsExportJson` (raw string → bool), `Test-QuestsExportReady` (file path → bool) |
-| Help screen | `Show-QuestsHelp` (menu [6], shows the method + import action) |
-| Quick import | Menu [7] → `Import-QuestsFromClipboard` directly |
+| Clipboard import | `Import-QuestsFromClipboard` (validates with one parse, backs up, saves) |
+| Export parsing | `Read-QuestsExport` (raw text or path; memoized), `Test-QuestsExportReady` |
+| Help screen | `Show-QuestsHelp` (menu [4]; instructions live in `$script:ImportSteps`) |
 
-`Import-QuestsFromClipboard` creates a `.json.bak` backup of the existing
-`Your_Quests.json` before overwriting. Validation rejects clipboard content
-that doesn't parse as JSON or doesn't contain a `quests` array (or bare array)
-with at least one quest — so a stale clipboard won't clobber a good file.
+`Import-QuestsFromClipboard` creates a `.json.bak` backup of the existing `Your_Quests.json`
+before overwriting. Content that doesn't parse or has no quests never clobbers a good file.
 
 ## Git / commits
 
 - Tracked: `DiscordGames.ps1`, `Start Discord Games.cmd`, `README.md`, `HOW_IT_WORKS.md`,
-  `AGENTS.md`, `.gitignore`.
+  `AGENTS.md`, `.gitignore`, `tests/`, `tools/`.
 - Ignored: `Your_Quests.json`, `data/`, `Games/`, `*.lnk`, `*.zip`, OS junk.
 - Commit message style: short imperative summary, focus on why.
 - Do not push unless explicitly asked. Do not commit if there are no changes.
@@ -260,12 +217,13 @@ with at least one quest — so a stale clipboard won't clobber a good file.
 
 | Concern | Functions |
 |---------|-----------|
-| Menu / keys | `Select-FromMenuOptions`, `Invoke-InteractiveMenu`, `Read-MenuKey`, `Confirm-MenuAction` |
-| Detectable fetch/cache | `Get-DetectableApps` |
-| Game binary layout | `New-ActivityExecutable`, `Remove-GameActivityFiles`, `Resolve-SourceBinary` |
-| Launch + timer | `Start-ActivityProcess`, `Start-ActivityAutoClose`, `Write-ActivityHostHta`, `Write-ActivityHostScript`, `Wait-ActivityProcessExit` |
-| Quest parse / filter | `Get-QuestState`, `Get-PlayableQuestRows`, `Get-DesktopQuestRows`, `Test-QuestsExportJson`, `Import-QuestsFromClipboard` |
+| Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
+| Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames` |
+| Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Resolve-SourceBinary` |
+| Launch + wait | `Start-Activity`, `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta`, `Hide-ActivityWindow` |
+| Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
+| Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity` |
+| Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |
-| Console size / wrap | `Ensure-ConsoleLayout`, `Format-MenuTextLines` |
-| Quest summary display | `Show-PlayableQuestSummary` (writes), `Format-PlayableQuestSummary` (returns) |
+| Header banner | `New-BannerRows`, `Write-ConsoleRow`, `Format-ConsoleHyperlink` |
