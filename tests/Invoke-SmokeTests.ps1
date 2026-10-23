@@ -148,6 +148,18 @@ try {
     Assert-True ($step.Text -eq 'ab' -and $step.Action -eq 'none') 'Delete at the end changes nothing'
     Send-Keys @($esc)
     Assert-True ($null -eq (Invoke-Prompt { Read-DurationSeconds })) 'Esc backs out of the duration prompt'
+
+    # Menu cursor follows the selected item when -OptionsScript rows come and go.
+    $script:menuFrame = 0
+    $shrinking = {
+      $script:menuFrame++
+      $rows = @('1', '2')
+      if ($script:menuFrame -eq 1) { $rows += '3' }
+      $rows += '4', '5'
+      foreach ($v in $rows) { [pscustomobject]@{ Key = $v; Label = "Item $v"; Color = 'Gray'; Enabled = $true; Value = $v } }
+    }
+    Send-Keys @($enter)
+    Assert-Equal (Invoke-Prompt { Select-FromMenuOptions -OptionsScript $shrinking -SelectedValue '4' }) '4' 'cursor stays on its item when a row above disappears'
     foreach ($backKey in $esc, $left) {
       Send-Keys @($backKey)
       $escaped = $true
@@ -157,6 +169,19 @@ try {
   } finally {
     Set-Item -Path function:Read-ConsoleKey -Value $realReadKey
   }
+
+  Write-Host 'Main menu'
+  $idle = [pscustomobject]@{ Running = $false; Record = $null; Remaining = $null }
+  $script:OrphanCheckAt = [datetime]::MinValue
+  $keys = @(Get-MainMenuOptions -State $idle | ForEach-Object { $_.Key }) -join ','
+  Assert-Equal $keys '1,2,4,5,6,0' 'no [3] Stop when nothing runs; other keys keep their numbers'
+  $running = [pscustomobject]@{ Running = $true; Record = $null; Remaining = 75 }
+  $stopRows = @(Get-MainMenuOptions -State $running | Where-Object { $_.Key -eq '3' })
+  Assert-True ($stopRows.Count -eq 1 -and $stopRows[0].Label -match 'left 1m15s') '[3] Stop with countdown while a run is active'
+  $script:OrphanBusy = $true; $script:OrphanCheckAt = Get-Date
+  Assert-True (Test-StopAvailable $idle) 'an untracked stub process also shows [3] Stop'
+  Assert-True ((@(Get-MainMenuOptions -State $idle) | Where-Object { $_.Key -eq '2' }).Label -match 'blocked') 'custom game shows blocked while a stub process runs'
+  $script:OrphanBusy = $false; $script:OrphanCheckAt = [datetime]::MinValue
 
   Write-Host 'Console helpers'
   $link = Format-ConsoleHyperlink -Url 'https://example.com/' -Label 'Example'

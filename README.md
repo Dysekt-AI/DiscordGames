@@ -66,7 +66,7 @@ That’s the whole loop: **import → [1] → wait → claim**.
 |-----|------|
 | **[1]** | **Main feature** — start or hide PLAY quests |
 | **[2]** | Custom game activity (any detectable game) |
-| **[3]** | Stop the current activity early |
+| **[3]** | Stop the current activity early (shown only while one is running) |
 | **[4]** | Guided import / refresh quests |
 | **[5]** | Open the tool folder |
 | **[6]** | Credits |

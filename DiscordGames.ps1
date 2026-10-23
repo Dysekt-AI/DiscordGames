@@ -12,7 +12,7 @@
   Menu (default with no args):
     [1] Choose PLAY quests and start (single run or automatic queue)
     [2] Custom game activity (any detectable game)
-    [3] Stop current activity
+    [3] Stop current activity (listed only while something is running)
     [4] Import / refresh Your_Quests.json from the clipboard
     [5] Open tool folder   [6] Credits   [0] Exit
 
@@ -76,6 +76,8 @@ $script:QuestsCache = $null
 $script:DetectableApps = $null
 $script:DetectableAt = [datetime]::MinValue
 $script:DetectableIndex = $null
+$script:OrphanCheckAt = [datetime]::MinValue
+$script:OrphanBusy = $false
 $script:DetectableIndexAt = [datetime]::MinValue
 $script:BannerRows = @()
 
@@ -299,15 +301,22 @@ function Select-FromMenuOptions {
     [scriptblock]$TitleScript = $null,
     [string]$Footer = 'Up/Down or W/S  |  Enter select  |  Left / B / Esc back',
     [int]$SelectedIndex = 0,
+    $SelectedValue = $null,
     [switch]$AllowBack,
     [switch]$MultiSelect,
     [int]$RefreshMs = 0
   )
 
   $getOptions = { if ($OptionsScript) { try { @(& $OptionsScript) } catch { @($Options) } } else { @($Options) } }
+  # Index of the row whose Value matches, or -1 (rows rebuilt by -OptionsScript can come and go).
+  $findValue = { param($list, $value) for ($n = 0; $n -lt $list.Count; $n++) { if ([string]$list[$n].Value -eq [string]$value) { return $n } }; return -1 }
   $opts = @(& $getOptions)
   if ($opts.Count -eq 0) { return $null }
 
+  if ($null -ne $SelectedValue) {
+    $hit = & $findValue $opts $SelectedValue
+    if ($hit -ge 0) { $SelectedIndex = $hit }
+  }
   $idx = [Math]::Max(0, [Math]::Min($SelectedIndex, $opts.Count - 1))
   if ($opts[$idx].Enabled -eq $false) { $idx = Move-MenuIndex -List $opts -From $idx -Delta 1 }
   $checked = @{}
@@ -318,7 +327,13 @@ function Select-FromMenuOptions {
 
   try {
     while ($true) {
-      $opts = @(& $getOptions)
+      if ($OptionsScript) {
+        # Keep the cursor on the same item when rows appear or disappear.
+        $current = $opts[$idx].Value
+        $opts = @(& $getOptions)
+        $hit = & $findValue $opts $current
+        if ($hit -ge 0) { $idx = $hit } elseif ($idx -ge $opts.Count) { $idx = $opts.Count - 1 }
+      }
       if ($idx -ge $opts.Count) { $idx = 0 }
       if ($opts[$idx].Enabled -eq $false) { $idx = Move-MenuIndex -List $opts -From $idx -Delta 1 }
 
@@ -1870,8 +1885,42 @@ function Show-Credits {
   }
 }
 
+function Test-StopAvailable {
+  <#
+    Whether menu [3] Stop has anything to stop: the tracked run, or an untracked process still
+    running from a stub folder. The latter is a full process scan, so it is cached for 10 s.
+  #>
+  param($State)
+  if ($State -and $State.Running) { return $true }
+  if (((Get-Date) - $script:OrphanCheckAt).TotalSeconds -ge 10) {
+    $script:OrphanBusy = (@(Get-GamesRootProcesses).Count -gt 0)
+    $script:OrphanCheckAt = Get-Date
+  }
+  return $script:OrphanBusy
+}
+
+function Get-MainMenuOptions {
+  # Main menu rows. [3] Stop is listed only when there is something to stop; the other
+  # keys keep their numbers either way.
+  param($State)
+  $stoppable = Test-StopAvailable $State
+  $stopLabel = if ($State.Running -and $null -ne $State.Remaining) { "Stop current activity  (left $(Format-SecondsShort $State.Remaining))" } else { 'Stop current activity' }
+  $customLabel = if ($stoppable) { 'Custom game activity (blocked — activity already running)' } else { 'Custom game activity (any game)' }
+  $rows = @(
+    [pscustomobject]@{ Key = '1'; Label = 'Choose quests and start'; Color = 'Green'; Enabled = $true; Value = '1' }
+    [pscustomobject]@{ Key = '2'; Label = $customLabel;              Color = 'White'; Enabled = $true; Value = '2' }
+  )
+  if ($stoppable) { $rows += [pscustomobject]@{ Key = '3'; Label = $stopLabel; Color = 'Yellow'; Enabled = $true; Value = '3' } }
+  $rows + @(
+    [pscustomobject]@{ Key = '4'; Label = 'Import / refresh quests'; Color = 'Green';    Enabled = $true; Value = '4' }
+    [pscustomobject]@{ Key = '5'; Label = 'Open tool folder';        Color = 'White';    Enabled = $true; Value = '5' }
+    [pscustomobject]@{ Key = '6'; Label = 'Credits';                 Color = 'White';    Enabled = $true; Value = '6' }
+    [pscustomobject]@{ Key = '0'; Label = 'Exit';                    Color = 'DarkGray'; Enabled = $true; Value = '0' }
+  )
+}
+
 function Invoke-InteractiveMenu {
-  $selected = 0
+  $selected = '1'
   if (-not (Test-QuestsExportReady)) {
     Clear-UiScreen
     Write-Info 'Welcome! Import your quests to get started.'
@@ -1892,27 +1941,16 @@ function Invoke-InteractiveMenu {
       ''
     )
   }
-  # Rebuilt every frame so the Stop label's countdown matches the status line.
-  $optionsScript = {
-    $a = Get-ActivityState
-    $stopLabel = if ($a.Running -and $null -ne $a.Remaining) { "Stop current activity  (left $(Format-SecondsShort $a.Remaining))" } else { 'Stop current activity' }
-    $customLabel = if ($a.Running) { 'Custom game activity (blocked — activity already running)' } else { 'Custom game activity (any game)' }
-    @(
-      [pscustomobject]@{ Key = '1'; Label = 'Choose quests and start'; Color = 'Green';    Enabled = $true;       Value = '1' }
-      [pscustomobject]@{ Key = '2'; Label = $customLabel;              Color = 'White';    Enabled = $true;       Value = '2' }
-      [pscustomobject]@{ Key = '3'; Label = $stopLabel;                Color = 'Yellow';   Enabled = $true;       Value = '3' }
-      [pscustomobject]@{ Key = '4'; Label = 'Import / refresh quests'; Color = 'Green';    Enabled = $true;       Value = '4' }
-      [pscustomobject]@{ Key = '5'; Label = 'Open tool folder';        Color = 'White';    Enabled = $true;       Value = '5' }
-      [pscustomobject]@{ Key = '6'; Label = 'Credits';                 Color = 'White';    Enabled = $true;       Value = '6' }
-      [pscustomobject]@{ Key = '0'; Label = 'Exit';                    Color = 'DarkGray'; Enabled = $true;       Value = '0' }
-    )
-  }
+  # Rebuilt every frame so [3] appears only while something runs and its countdown matches
+  # the status line.
+  $optionsScript = { Get-MainMenuOptions -State (Get-ActivityState) }
 
   while ($true) {
+    $script:OrphanCheckAt = [datetime]::MinValue   # recheck right away after any action
     $choice = Select-FromMenuOptions -OptionsScript $optionsScript -TitleScript $titleScript `
-      -Footer 'Up/Down or W/S move  |  Enter select  |  number keys still work' -SelectedIndex $selected -RefreshMs 1000
+      -Footer 'Up/Down or W/S move  |  Enter select  |  number keys still work' -SelectedValue $selected -RefreshMs 1000
     if ($null -eq $choice) { continue }
-    $selected = [Math]::Max(0, @('1', '2', '3', '4', '5', '6', '0').IndexOf([string]$choice))
+    $selected = [string]$choice
 
     Clear-UiScreen
     Write-Host ''

@@ -127,7 +127,7 @@ The queue is driven by the open PowerShell session — close it to cancel the qu
 |-----|----------|
 | **[1]** | Checklist of playable quests → Start (1 or queue) / Hide / Back |
 | **[2]** | Custom game activity |
-| **[3]** | Stop activity (also stops orphans running from marked stub folders) |
+| **[3]** | Stop activity; listed only while a run or an orphan from a marked stub folder is running (the orphan scan is rechecked every 10 s) |
 | **[4]** | Guided import / refresh from clipboard |
 | **[5]** | Open tool folder |
 | **[6]** | Credits |
