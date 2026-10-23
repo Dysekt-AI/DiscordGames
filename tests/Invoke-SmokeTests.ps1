@@ -76,6 +76,33 @@ try {
   Assert-True (-not (Add-LocalCompletedQuest -QuestId 'q-play-2098')) 'marking again is a no-op'
   Assert-Equal ((Get-PlayableQuests).Id -join ',') 'q-play-2099' 'locally completed quest is hidden'
 
+  Write-Host 'Quest game lookup'
+  # Stand-in detectable list (memoized, so no network call).
+  $script:DetectableApps = @(
+    [pscustomobject]@{ id = '2001'; name = 'Win Game'; aliases = @(); executables = @([pscustomobject]@{ name = 'win/win.exe'; os = 'win32'; is_launcher = $false }) }
+    [pscustomobject]@{ id = '2002'; name = 'Future Game'; aliases = @(); executables = @() }
+    [pscustomobject]@{ id = '2003'; name = 'Same Name'; aliases = @(); executables = @([pscustomobject]@{ name = 'same.exe'; os = 'win32'; is_launcher = $false }) }
+  )
+  $script:DetectableAt = Get-Date
+  $row = ConvertTo-QuestRow -Quest ([pscustomobject]@{ id = 'qa'; config = [pscustomobject]@{
+    application = [pscustomobject]@{ id = '9999'; name = 'X' }
+    task_config_v2 = [pscustomobject]@{ tasks = [pscustomobject]@{ PLAY_ON_DESKTOP = [pscustomobject]@{ type = 'PLAY_ON_DESKTOP'; target = 60; applications = @([pscustomobject]@{ id = '2002' }, [pscustomobject]@{ id = '2001' }) } } } } })
+  Assert-Equal ($row.AppIds -join ',') '2002,2001' 'task application ids are read in order'
+  $row2 = ConvertTo-QuestRow -Quest ([pscustomobject]@{ id = 'qb'; config = [pscustomobject]@{
+    application = [pscustomobject]@{ id = '9999'; name = 'X' }
+    task_config_v2 = [pscustomobject]@{ tasks = [pscustomobject]@{ PLAY_ON_DESKTOP = [pscustomobject]@{ type = 'PLAY_ON_DESKTOP'; target = 60 } } } } })
+  Assert-Equal ($row2.AppIds -join ',') '9999' 'quest application id is used when the task lists none'
+  $r = Resolve-QuestLaunch -Quest $row
+  Assert-True ($r.App.id -eq '2001' -and -not $r.Problem) 'first accepted app that has a Windows exe is used'
+  $r = Resolve-QuestLaunch -Quest ([pscustomobject]@{ App = 'Future Game'; AppIds = @('2002') })
+  Assert-Equal $r.Problem 'no-windows-exe' 'listed without a Windows exe is explained'
+  $r = Resolve-QuestLaunch -Quest ([pscustomobject]@{ App = 'Same Name'; AppIds = @('7777') })
+  Assert-Equal $r.Problem 'not-detectable' 'a same-named game with another id is not used'
+  $r = Resolve-QuestLaunch -Quest ([pscustomobject]@{ App = 'Same Name'; AppIds = @() })
+  Assert-True ($r.App.id -eq '2003') 'name fallback only without app ids'
+  Assert-True ((Get-QuestLaunchHint 'no-windows-exe') -match 'no Windows exe') 'picker hint names the reason'
+  $script:DetectableApps = $null
+
   Write-Host 'Keys'
   Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::D0) '0')) 'num:0' '0 is a number shortcut, not back'
   Assert-Equal (Get-MenuAction (New-Key ([ConsoleKey]::Escape)) ) 'back' 'Esc = back'

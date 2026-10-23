@@ -81,6 +81,9 @@ That’s the whole loop: **import → [1] → wait → claim**.
 **Nothing on [1]?**  
 Accept the quest in Discord first (must be **ENROLLED**), then re-import `Your_Quests.json` (menu [4]).
 
+**Quest marked “can’t start”?**  
+The tool matches each quest to the game ids Discord counts for it. *No Windows exe in Discord yet* means Discord lists the game but hasn’t published an exe for it to detect (common before a release), so there’s nothing to imitate; try again later. *Not detectable by Discord* means the game isn’t in Discord’s detectable list at all.
+
 **Discord doesn’t show Playing…?**  
 Activity Privacy on; full Discord restart from tray; wait a bit after start.
 

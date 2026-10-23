@@ -75,6 +75,8 @@ $StubMarker = '.discordgames-stub'
 $script:QuestsCache = $null
 $script:DetectableApps = $null
 $script:DetectableAt = [datetime]::MinValue
+$script:DetectableIndex = $null
+$script:DetectableIndexAt = [datetime]::MinValue
 $script:BannerRows = @()
 
 $script:ImportSteps = @(
@@ -645,12 +647,18 @@ function ConvertTo-QuestRow {
   $app = [string]$cfg.application.name
   $name = @($cfg.messages.quest_name, $cfg.messages.game_title, $Quest.id) |
     Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -First 1
+  # The app ids Discord counts for this task (some quests accept several); the quest's own
+  # application id when the task lists none.
+  $appIds = @()
+  if ($play -and $play.Value.applications) { $appIds = @($play.Value.applications | ForEach-Object { [string]$_.id } | Where-Object { $_ }) }
+  if ($appIds.Count -eq 0 -and $cfg.application.id) { $appIds = @([string]$cfg.application.id) }
 
   # Only ENROLLED quests count: Discord tracks playtime only after the user accepts.
   [pscustomobject]@{
     Id         = [string]$Quest.id
     Name       = [string]$name
     App        = $app
+    AppIds     = $appIds
     Target     = $target
     Progress   = $progress
     ExpiresAt  = $expires
@@ -761,11 +769,14 @@ function Test-GameMatch($app, [string]$query) {
 function Get-DetectableApps {
   <#
     Discord's public detectable-apps list, memoized for the session and cached on disk
-    for an hour. The on-disk copy is slimmed to Windows entries (the full list is ~12 MB).
+    for an hour. The on-disk copy is slimmed (the full list is ~12 MB): Windows entries keep
+    their executables; the rest keep only id + name, so a quest's game can be told apart
+    as "listed without a Windows exe" rather than "unknown".
   #>
   if ($script:DetectableApps -and ((Get-Date) - $script:DetectableAt).TotalMinutes -lt 60) { return $script:DetectableApps }
 
-  $cacheFile = Join-Path $DataRoot 'detectable.json'
+  # v2: also keeps apps without Windows executables (v1 dropped them).
+  $cacheFile = Join-Path $DataRoot 'detectable.v2.json'
   $apps = $null
   $fresh = (Test-Path -LiteralPath $cacheFile) -and (((Get-Date) - (Get-Item -LiteralPath $cacheFile).LastWriteTime).TotalMinutes -lt 60)
   if (-not $fresh) {
@@ -778,6 +789,8 @@ function Get-DetectableApps {
             id = $a.id; name = $a.name; aliases = @($a.aliases)
             executables = @($exes | ForEach-Object { [pscustomobject]@{ name = $_.name; os = 'win32'; is_launcher = [bool]$_.is_launcher } })
           }
+        } else {
+          [pscustomobject]@{ id = $a.id; name = $a.name; aliases = @(); executables = @() }
         }
       }
       $apps = @($slim)
@@ -794,10 +807,22 @@ function Get-DetectableApps {
   return $apps
 }
 
+function Get-DetectableIndex {
+  # id -> app for the current detectable list, rebuilt only when the list is refetched.
+  $apps = Get-DetectableApps
+  if (-not $script:DetectableIndex -or $script:DetectableIndexAt -ne $script:DetectableAt) {
+    $index = @{}
+    foreach ($a in @($apps)) { $index[[string]$a.id] = $a }
+    $script:DetectableIndex = $index
+    $script:DetectableIndexAt = $script:DetectableAt
+  }
+  return $script:DetectableIndex
+}
+
 function Find-DetectableGames {
   # Windows-detectable games matching the query: exact name first, then by name.
   param([Parameter(Mandatory)][string]$Query)
-  $found = Get-DetectableApps | Where-Object { (Get-Win32Executables $_).Count -gt 0 -and (Test-GameMatch $_ $Query) }
+  $found = Get-DetectableApps | Where-Object { @(Get-Win32Executables $_).Count -gt 0 -and (Test-GameMatch $_ $Query) }
   return @($found | Sort-Object @{ Expression = { if ($_.name -eq $Query) { 0 } else { 1 } } }, name)
 }
 
@@ -1466,12 +1491,54 @@ function Wait-SingleRun {
 }
 
 function Resolve-QuestLaunch {
-  # Resolve the detectable game + preferred exe for a quest's application name.
-  param([Parameter(Mandatory)][string]$Query)
-  $app = @(Find-DetectableGames -Query $Query) | Select-Object -First 1
-  if (-not $app) { return $null }
-  $exe = Get-PreferredExecutable @(Get-Win32Executables $app)
-  return [pscustomobject]@{ App = $app; Exe = $exe }
+  <#
+    Find the detectable game for a quest. Discord only counts the task's own app ids, so match
+    by id; the name is a fallback only for exports without ids. Returns App + Exe, or App/Exe
+    $null with Problem 'no-windows-exe' (listed, but Discord has no Windows exe to detect) or
+    'not-detectable' (not in Discord's detectable list).
+  #>
+  param([Parameter(Mandatory)]$Quest)
+  $ids = @($Quest.AppIds | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  $listed = $null
+  if ($ids.Count -gt 0) {
+    $byId = Get-DetectableIndex
+    foreach ($id in $ids) {
+      $a = $byId[$id]
+      if (-not $a) { continue }
+      $exes = @(Get-Win32Executables $a)
+      if ($exes.Count -gt 0) { return [pscustomobject]@{ App = $a; Exe = (Get-PreferredExecutable $exes); Problem = $null } }
+      if (-not $listed) { $listed = $a }
+    }
+  } else {
+    $a = @(Find-DetectableGames -Query $Quest.App) | Select-Object -First 1
+    if ($a) { return [pscustomobject]@{ App = $a; Exe = (Get-PreferredExecutable @(Get-Win32Executables $a)); Problem = $null } }
+  }
+  $problem = if ($listed) { 'no-windows-exe' } else { 'not-detectable' }
+  return [pscustomobject]@{ App = $listed; Exe = $null; Problem = $problem }
+}
+
+function Get-QuestLaunchHint {
+  # One-line reason a quest can't start, for the picker and the start screen.
+  param([Parameter(Mandatory)][string]$Problem)
+  switch ($Problem) {
+    'no-windows-exe' { return "can't start: no Windows exe in Discord yet" }
+    'not-detectable' { return "can't start: not detectable by Discord" }
+  }
+  return ''
+}
+
+function Write-QuestLaunchProblem {
+  param([Parameter(Mandatory)]$Quest, [Parameter(Mandatory)][string]$Problem)
+  if ($Problem -eq 'no-windows-exe') {
+    Write-Err2 "Can't start '$($Quest.App)': Discord lists it, but with no Windows exe to detect."
+    Write-Info '  Discord recognizes a game by its exe path, and none is published for this one yet,'
+    Write-Info '  so there is nothing to imitate. This usually changes near the game''s release;'
+    Write-Info '  the list refreshes hourly, so try again later.'
+  } else {
+    Write-Err2 "Can't start '$($Quest.App)': it isn't in Discord's detectable games list."
+    Write-Info '  Discord only counts playtime for games it can detect. Try again after the game'
+    Write-Info '  appears in Discord''s list (it refreshes hourly).'
+  }
 }
 
 function Invoke-QuestRun {
@@ -1509,10 +1576,12 @@ function Invoke-QuestRun {
       Write-Host ("  Run   : {0}" -f (Format-SecondsShort $secs))
       Write-Host '  Starting...' -ForegroundColor DarkGray
 
-      $launch = Resolve-QuestLaunch -Query $q.App
-      if (-not $launch) {
-        Write-Err2 "No detectable Windows game matched '$($q.App)'."
+      $launch = Resolve-QuestLaunch -Quest $q
+      if ($launch.Problem) {
+        Write-Host ''
+        Write-QuestLaunchProblem -Quest $q -Problem $launch.Problem
         if (-not $multi) { Wait-ForUserContinue; return }
+        Write-Info '  Skipping to the next quest...'
         Start-Sleep -Seconds 5
         continue
       }
@@ -1647,6 +1716,7 @@ function Invoke-FreeActivity {
 
 function Invoke-QuestPicker {
   # Checklist -> action (start / hide / back). Loops instead of recursing on "back".
+  $hints = $null
   while ($true) {
     $playable = @(Get-PlayableQuests)
     if ($playable.Count -eq 0) {
@@ -1664,8 +1734,27 @@ function Invoke-QuestPicker {
     $state = Get-ActivityState
     if ($state.Running) { $header += "  | BUSY: $($state.Record.Game)" }
 
+    # Flag quests whose game Discord can't detect, so the reason shows before starting.
+    # Once per visit (it may fetch the list); best effort: with no network and no cached
+    # list, quests just show without a hint.
+    if ($null -eq $hints) {
+      $hints = @{}
+      Write-Host ''
+      Write-Info "Checking Discord's detectable games list..."
+      try {
+        foreach ($q in $playable) {
+          $problem = (Resolve-QuestLaunch -Quest $q).Problem
+          if ($problem) { $hints[$q.Id] = Get-QuestLaunchHint $problem }
+        }
+      } catch { $hints = @{} }
+    }
+
     $options = @(foreach ($q in $playable) {
-      [pscustomobject]@{ Key = $null; Label = (Format-QuestLine $q); Color = 'Gray'; Enabled = $true; Value = $q }
+      if ($hints.ContainsKey($q.Id)) {
+        [pscustomobject]@{ Key = $null; Label = ('{0}  ({1})' -f (Format-QuestLine $q), $hints[$q.Id]); Color = 'DarkGray'; Enabled = $true; Value = $q }
+      } else {
+        [pscustomobject]@{ Key = $null; Label = (Format-QuestLine $q); Color = 'Gray'; Enabled = $true; Value = $q }
+      }
     })
     $picked = Select-FromMenuOptions -Options $options -Title $header -MultiSelect -AllowBack `
       -Footer 'Space toggle  |  A all  |  N none  |  Enter continue  |  Left / B / Esc back'
@@ -1849,6 +1938,8 @@ function Initialize-Workspace {
   foreach ($d in $DataRoot, $GamesRoot) {
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
   }
+  # The v1 detectable cache (Windows-only) was replaced by detectable.v2.json.
+  Remove-Item -LiteralPath (Join-Path $DataRoot 'detectable.json') -Force -ErrorAction SilentlyContinue
   # Adopt stubs made before the marker existed, in the default Games\ folder only.
   if ($DefaultGamesRoot) {
     Get-ChildItem -LiteralPath $GamesRoot -Directory -ErrorAction SilentlyContinue |

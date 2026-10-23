@@ -226,6 +226,7 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 | Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
 | Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity` |
 | Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds` |
+| Quest → game | `Resolve-QuestLaunch` (by the task's app ids; name only without ids), `Get-DetectableIndex`, `Get-QuestLaunchHint`, `Write-QuestLaunchProblem` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |
 | Header banner | `New-BannerRows`, `Write-ConsoleRow`, `Format-ConsoleHyperlink` |

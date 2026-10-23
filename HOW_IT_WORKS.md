@@ -49,7 +49,7 @@ tests/               # smoke tests (repo only)
 | `Start Discord Games.cmd` | Portable double-click entry; bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass` |
 | `DiscordGames.ps1` | Menu, quest parsing, activity run, cleanup. Grouped in `#region` blocks: paths, console UI, durations, quest data, detectable apps, activity host, run lifecycle, flows/menus, main |
 | `Your_Quests.json` | User-owned export snapshot |
-| `data\detectable.json` | Slimmed (Windows-only) copy of Discord's `applications/detectable`, ~1 h TTL |
+| `data\detectable.v2.json` | Slimmed copy of Discord's `applications/detectable`, ~1 h TTL. Windows entries keep their executables; others keep only id + name |
 | `data\quests.completed.json` | Local "hide from [1]" list (after a full run or manual mark) |
 | `data\.run\` | The one live run: `active.json` marker, `activity-host.hta`, `done/skip/stop.flag` |
 | `Games\<Game>\<detectable-path>` | Renamed `mshta.exe` so Discord matches the exe path suffix and the renamed process owns a real GUI window |
