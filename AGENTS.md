@@ -31,8 +31,8 @@ $null = [System.Management.Automation.Language.Parser]::ParseFile(
 
 ```powershell
 # Smoke tests (no Pester): copies the script to a temp dir and dot-sources it
-pwsh -NoProfile -File .	ests\Invoke-SmokeTests.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .	ests\Invoke-SmokeTests.ps1   # 5.1 too
+pwsh -NoProfile -File .\tests\Invoke-SmokeTests.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-SmokeTests.ps1   # 5.1 too
 ```
 
 The tests cover pure logic and run reconciliation. Verify UI changes by launching the
