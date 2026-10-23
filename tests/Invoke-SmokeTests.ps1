@@ -195,7 +195,7 @@ try {
   Assert-True (-not ((Get-LocalCompletedQuestIds) -contains 'q-fake-closed')) 'closed window (no done flag) is not completion'
 
   # A host still alive past its end ran the full duration: complete it and stop it.
-  $live = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 60 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
+  $live = Start-Process cmd.exe -ArgumentList '/k', 'rem smoke-test fixture' -PassThru -WindowStyle Hidden
   try {
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     [void](New-FakeRun 'run-live-early' 'q-fake-early' -ProcessId $live.Id -ExeName 'cmd.exe' -EndsAtMs ($nowMs + 60000))
@@ -222,7 +222,7 @@ try {
   New-Item -ItemType Directory -Force -Path $realDir | Out-Null
   $realExe = Join-Path $realDir 'real.exe'
   Copy-Item "$env:SystemRoot\System32\cmd.exe" $realExe
-  $real = Start-Process $realExe -ArgumentList '/c', 'ping -n 60 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
+  $real = Start-Process $realExe -ArgumentList '/k', 'rem smoke-test fixture' -PassThru -WindowStyle Hidden
   try {
     Assert-True (@(Get-GamesRootProcesses | Where-Object { $_.ProcessId -eq $real.Id }).Count -eq 0) 'process in an unmarked folder is not ours'
     Assert-True (-not (Test-ActivityBusy)) 'unmarked process does not block a start'
@@ -239,11 +239,24 @@ try {
   Assert-True (Test-Path -LiteralPath $realExe) 'run cleanup keeps unmarked folders'
   Remove-Item -LiteralPath $realDir -Recurse -Force
 
+  # Only folders holding nothing but renamed host binaries are adopted as pre-marker stubs.
   $legacy = Join-Path $GamesRoot 'Legacy Stub'
-  New-Item -ItemType Directory -Force -Path $legacy | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $legacy 'win64') | Out-Null
+  Copy-Item "$env:SystemRoot\System32\mshta.exe" (Join-Path $legacy 'win64\game.exe')
+  $userDir = Join-Path $GamesRoot 'User Stuff'
+  New-Item -ItemType Directory -Force -Path $userDir | Out-Null
+  Copy-Item "$env:SystemRoot\System32\mshta.exe" (Join-Path $userDir 'game.exe')
+  Set-Content -LiteralPath (Join-Path $userDir 'save.dat') -Value 'keep me'
+  $emptyDir = Join-Path $GamesRoot 'Empty'
+  New-Item -ItemType Directory -Force -Path $emptyDir | Out-Null
   Initialize-Workspace
   Assert-True (Test-StubFolder $legacy) 'default Games folder adopts stubs from older versions'
-  Remove-Item -LiteralPath $legacy -Recurse -Force
+  Assert-True (-not (Test-StubFolder $userDir)) 'a folder with other files is never adopted'
+  Assert-True (-not (Test-StubFolder $emptyDir)) 'an empty folder is never adopted'
+  Remove-StaleStubs
+  Assert-True (-not (Test-Path -LiteralPath $legacy)) 'adopted legacy stub is cleaned up'
+  Assert-True (Test-Path -LiteralPath (Join-Path $userDir 'save.dat')) 'startup cleanup keeps folders it did not adopt'
+  Remove-Item -LiteralPath $userDir, $emptyDir -Recurse -Force
 
   Set-Content -LiteralPath (Get-RunPath 'skip.flag') -Value 'x'
   Assert-Equal (Get-RunFlag) 'skip' 'skip flag detected'

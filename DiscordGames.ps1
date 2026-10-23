@@ -128,7 +128,8 @@ function Ensure-ConsoleLayout {
     }
   } catch {}
   # Separate so a failed resize (small display, some hosts) can't skip UTF-8 output.
-  try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+  try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+  catch { Write-Warn2 "Could not switch the console to UTF-8; some symbols may look wrong. $_" }
 }
 
 function Format-ConsoleHyperlink {
@@ -1077,6 +1078,31 @@ function Test-StubFolder([string]$Path) {
   return (Test-Path -LiteralPath (Join-Path $Path $StubMarker))
 }
 
+function Test-LegacyStub([string]$Path) {
+  # A stub from before the marker: it holds only renamed copies of the Windows host binaries
+  # older versions used (mshta / powershell / cmd). Anything else in it means it is not ours.
+  $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
+  if ($files.Count -eq 0) { return $false }
+  $known = @{}
+  foreach ($dir in "$env:SystemRoot\System32", "$env:SystemRoot\SysWOW64", "$env:SystemRoot\System32\WindowsPowerShell\v1.0", "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0") {
+    foreach ($n in 'mshta.exe', 'powershell.exe', 'cmd.exe') {
+      $f = Join-Path $dir $n
+      if (Test-Path -LiteralPath $f) { $known[(Get-Sha256 $f)] = $true }
+    }
+  }
+  foreach ($f in $files) {
+    try { if (-not $known.ContainsKey((Get-Sha256 $f.FullName))) { return $false } } catch { return $false }
+  }
+  return $true
+}
+
+function Get-Sha256([string]$Path) {
+  # .NET directly: Get-FileHash can be missing when Windows PowerShell inherits pwsh 7's module path.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($Path)
+  try { return [BitConverter]::ToString($sha.ComputeHash($stream)) } finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Get-GamesRootProcesses {
   # Full process scan: only used by the start gate, Stop-Activity and stub cleanup.
   # Only processes running from a marked stub folder count; anything else under GamesRoot is
@@ -1823,10 +1849,10 @@ function Initialize-Workspace {
   foreach ($d in $DataRoot, $GamesRoot) {
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
   }
-  # The default Games\ folder belongs to this tool: adopt stubs made before the marker existed.
+  # Adopt stubs made before the marker existed, in the default Games\ folder only.
   if ($DefaultGamesRoot) {
     Get-ChildItem -LiteralPath $GamesRoot -Directory -ErrorAction SilentlyContinue |
-      Where-Object { -not (Test-StubFolder $_.FullName) } |
+      Where-Object { -not (Test-StubFolder $_.FullName) -and (Test-LegacyStub $_.FullName) } |
       ForEach-Object { Set-Content -LiteralPath (Join-Path $_.FullName $StubMarker) -Value 'Created by Discord Games; safe to delete.' -ErrorAction SilentlyContinue }
   }
   if (-not (Test-Path -LiteralPath $QuestsFile)) {
