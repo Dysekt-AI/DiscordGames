@@ -89,6 +89,35 @@ try {
   Assert-Equal (Get-WaitAction (New-Key ([ConsoleKey]::Enter) "`r") 'Detach') 'detach' 'Enter detaches'
   Assert-True ($null -eq (Get-WaitAction (New-Key ([ConsoleKey]::S) 's') 'Detach')) 'S does nothing outside a queue'
 
+  Write-Host 'Text prompts'
+  # Feed keys to Read-UserText; running out of keys means the prompt never let go.
+  $realReadKey = ${function:Read-ConsoleKey}
+  $script:keyQueue = New-Object System.Collections.Generic.Queue[object]
+  function Read-ConsoleKey { if ($script:keyQueue.Count -eq 0) { throw 'prompt kept reading keys' }; $script:keyQueue.Dequeue() }
+  function Send-Keys([object[]]$Keys) { $script:keyQueue.Clear(); foreach ($k in $Keys) { $script:keyQueue.Enqueue($k) } }
+  function Invoke-Prompt([scriptblock]$Block) { try { & $Block } catch { 'STUCK' } }
+  $esc = New-Key ([ConsoleKey]::Escape) ([char]27)
+  $left = New-Key ([ConsoleKey]::LeftArrow)
+  $enter = New-Key ([ConsoleKey]::Enter) "`r"
+  try {
+    Send-Keys @($esc)
+    Assert-True ($null -eq (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack })) 'Esc backs out of a text prompt'
+    Send-Keys @($left)
+    Assert-True ($null -eq (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack })) 'Left on an empty field backs out'
+    Send-Keys @((New-Key ([ConsoleKey]::D) 'd'), $left, $enter)
+    Assert-Equal (Invoke-Prompt { Read-UserText -Prompt 'p' -AllowBack }) 'd' 'Left with text typed does not back out'
+    Send-Keys @($esc)
+    Assert-True ($null -eq (Invoke-Prompt { Read-DurationSeconds })) 'Esc backs out of the duration prompt'
+    foreach ($backKey in $esc, $left) {
+      Send-Keys @($backKey)
+      $escaped = $true
+      try { Invoke-FreeActivity -FromMenu } catch { $escaped = $false }
+      Assert-True $escaped "$($backKey.Key) leaves the custom game search"
+    }
+  } finally {
+    Set-Item -Path function:Read-ConsoleKey -Value $realReadKey
+  }
+
   Write-Host 'Console helpers'
   $link = Format-ConsoleHyperlink -Url 'https://example.com/' -Label 'Example'
   Assert-Equal (Get-VisibleConsoleTextLength $link) 7 'hyperlink escape codes are not counted'

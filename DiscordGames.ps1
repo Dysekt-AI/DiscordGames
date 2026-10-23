@@ -430,15 +430,16 @@ function Wait-ForUserContinue {
 
 function Read-UserText {
   <#
-    Free-text prompt. Returns $null when the user backs out (Esc, or b/back/cancel alone
-    when -AllowBack), otherwise the typed line (possibly empty).
+    Free-text prompt. Returns $null when the user backs out (Esc, Left on an empty field, or
+    b/back/cancel alone when -AllowBack), otherwise the typed line (possibly empty).
+    Callers must store the result in an untyped variable: a [string] one turns $null into ''.
   #>
   param([Parameter(Mandatory)][string]$Prompt, [switch]$AllowBack)
   Write-Host -NoNewline ($Prompt + ' : ')
   $buffer = New-Object System.Text.StringBuilder
   while ($true) {
-    $key = [Console]::ReadKey($true)
-    if ($key.Key -eq [ConsoleKey]::Escape) {
+    $key = Read-ConsoleKey
+    if ($key.Key -eq [ConsoleKey]::Escape -or ($key.Key -eq [ConsoleKey]::LeftArrow -and $buffer.Length -eq 0)) {
       if ($AllowBack) { Write-Host ''; return $null }
       continue
     }
@@ -514,7 +515,7 @@ function Read-DurationSeconds {
   param([string]$Existing)
   if (-not [string]::IsNullOrWhiteSpace($Existing)) { return (ConvertTo-DurationSeconds $Existing) }
   while ($true) {
-    $raw = Read-UserText -Prompt 'Duration (Enter = no limit, Esc = back)' -AllowBack
+    $raw = Read-UserText -Prompt 'Duration (Enter = no limit, Esc / Left = back)' -AllowBack
     if ($null -eq $raw) { return $null }
     if ([string]::IsNullOrWhiteSpace($raw)) { return 0 }
     try { return (ConvertTo-DurationSeconds $raw) } catch { Write-Warn2 'Try 15m, 15:30, 1h30m, or 0 for no limit.' }
@@ -1536,8 +1537,10 @@ function Invoke-FreeActivity {
     Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
     Write-Host ''
     while ($true) {
-      $GameQuery = Read-UserText -Prompt 'Search for a game (name or exe fragment, Esc = back)' -AllowBack:$FromMenu
-      if ($null -eq $GameQuery) { return }
+      # $GameQuery is [string], so read into an untyped variable to keep $null (= back).
+      $typed = Read-UserText -Prompt 'Search for a game (name or exe fragment, Esc / Left = back)' -AllowBack:$FromMenu
+      if ($null -eq $typed) { return }
+      $GameQuery = $typed
       if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
       Write-Warn2 'Enter a search term.'
     }
