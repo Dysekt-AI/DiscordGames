@@ -59,12 +59,18 @@ free-text confirmation. This is a hard consistency rule.
 
 - **Up/Down or W/S** — move selection
 - **Enter** — select
-- **Left / B / Esc** — back / cancel
+- **Left / B / Esc** — back / cancel (main menu: only **Esc** exits, so a stray Left/B can't close the app)
 - **0–9** — direct option shortcuts
 - **Space** — toggle in checklists
 
-Footer text: `Up/Down or W/S  |  Enter select  |  Left / B / Esc back`
-(or `... Left / B / Esc cancel` for confirm dialogs).
+Footer text: `{Up/Down} or {W/S} move  |  {Enter} select  |  {Left} / {B} / {Esc} back`
+(or `... cancel` for confirm dialogs). `{...}` marks a key: `Write-HintRow` draws keys Cyan,
+words Gray and `|` DarkGray.
+
+Colors carry meaning: Green = good / main action, Yellow = needs attention, Red = act now
+(e.g. outdated quests export), DarkGray = unavailable (disabled rows the cursor skips). Don't
+use DarkGray for options that still work. Keep menu numbers stable: show an unavailable
+option disabled (`Enabled = $false`) rather than hiding it.
 
 ### How to render a choice
 
@@ -80,7 +86,7 @@ if (-not $ok) { return }
 
 # Multi-option menu
 $action = Select-FromMenuOptions -Options $options -Title $title `
-  -Footer 'Up/Down or W/S  |  Enter select  |  B / Esc back' -AllowBack
+  -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {Left} / {B} / {Esc} back' -AllowBack
 ```
 
 ### When typed text IS allowed
@@ -219,13 +225,13 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 
 | Concern | Functions |
 |---------|-----------|
-| Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
+| Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`, `-EscapeOnlyBack`), `Write-HintRow` / `Split-KeyHint` (footer key colors), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
 | Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames` |
 | Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Remove-StaleStubs`, `Test-StubFolder`, `Resolve-SourceBinary` |
 | Launch + wait | `Start-Activity`, `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta`, `Hide-ActivityWindow` |
 | Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
 | Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity` |
-| Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds` |
+| Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds`, `Get-QuestsSummary` / `Get-QuestsStatus` (main-menu ready count + export age) |
 | Quest → game | `Resolve-QuestLaunch` (by the task's app ids; name only without ids), `Get-DetectableIndex`, `Get-QuestLaunchHint`, `Write-QuestLaunchProblem` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |

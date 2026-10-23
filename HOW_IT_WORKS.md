@@ -127,13 +127,15 @@ The queue is driven by the open PowerShell session — close it to cancel the qu
 |-----|----------|
 | **[1]** | Checklist of playable quests → Start (1 or queue) / Hide / Back |
 | **[2]** | Custom game activity |
-| **[3]** | Stop activity; listed only while a run or an orphan from a marked stub folder is running (the orphan scan is rechecked every 10 s) |
+| **[3]** | Stop activity; dimmed and skipped by the cursor unless a run or an orphan from a marked stub folder is running (the orphan scan is rechecked every 10 s) |
 | **[4]** | Guided import / refresh from clipboard |
 | **[5]** | Open tool folder |
 | **[6]** | Credits |
 | **[0]** | Exit |
 
-Keyboard: arrows/WS, Enter, Space (checklist), A/N all/none, B/Esc/Left back, digits as shortcuts (`0` selects the option keyed 0, e.g. Exit).
+Keyboard: arrows/WS, Enter, Space (checklist), A/N all/none, B/Esc/Left back, digits as shortcuts (`0` selects the option keyed 0, e.g. Exit). On the main menu only Esc exits.
+
+The main menu's quests lines show how many quests are ready and how old the export is (`Get-QuestsSummary`): green under 1 h, yellow from 1 h, red from 6 h or when nothing is left to play. Red also marks **[4]** as recommended.
 
 ## CLI
 

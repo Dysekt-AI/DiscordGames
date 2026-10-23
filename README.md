@@ -66,13 +66,15 @@ That’s the whole loop: **import → [1] → wait → claim**.
 |-----|------|
 | **[1]** | **Main feature** — start or hide PLAY quests |
 | **[2]** | Custom game activity (any detectable game) |
-| **[3]** | Stop the current activity early (shown only while one is running) |
+| **[3]** | Stop the current activity early (dimmed while nothing is running) |
 | **[4]** | Guided import / refresh quests |
 | **[5]** | Open the tool folder |
 | **[6]** | Credits |
 | **[0]** | Exit |
 
-**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **Left / B / Esc** always go back · number shortcuts
+**Keys:** ↑/↓ or W/S · Enter · Space (checklist) · **Left / B / Esc** go back (**Esc** exits from the main menu) · number shortcuts
+
+**Quests line colors:** green = fresh, yellow = over 1 hour old, red = over 6 hours old or nothing left to play. When it's red, re-import with **[4]** (it's marked *recommended*).
 
 ---
 

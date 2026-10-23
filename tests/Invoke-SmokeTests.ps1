@@ -160,6 +160,14 @@ try {
     }
     Send-Keys @($enter)
     Assert-Equal (Invoke-Prompt { Select-FromMenuOptions -OptionsScript $shrinking -SelectedValue '4' }) '4' 'cursor stays on its item when a row above disappears'
+    $twoRows = @(
+      [pscustomobject]@{ Key = '1'; Label = 'One'; Color = 'Gray'; Enabled = $true; Value = '1' }
+      [pscustomobject]@{ Key = '0'; Label = 'Exit'; Color = 'Gray'; Enabled = $true; Value = '0' }
+    )
+    Send-Keys @($esc)
+    Assert-True ($null -eq (Invoke-Prompt { Select-FromMenuOptions -Options $twoRows -AllowBack -EscapeOnlyBack })) 'Esc leaves the main menu'
+    Send-Keys @($left, $enter)
+    Assert-Equal (Invoke-Prompt { Select-FromMenuOptions -Options $twoRows -AllowBack -EscapeOnlyBack }) '1' 'Left does not exit the main menu'
     foreach ($backKey in $esc, $left) {
       Send-Keys @($backKey)
       $escaped = $true
@@ -173,15 +181,53 @@ try {
   Write-Host 'Main menu'
   $idle = [pscustomobject]@{ Running = $false; Record = $null; Remaining = $null }
   $script:OrphanCheckAt = [datetime]::MinValue
-  $keys = @(Get-MainMenuOptions -State $idle | ForEach-Object { $_.Key }) -join ','
-  Assert-Equal $keys '1,2,4,5,6,0' 'no [3] Stop when nothing runs; other keys keep their numbers'
+  $idleRows = @(Get-MainMenuOptions -State $idle)
+  Assert-Equal (($idleRows | ForEach-Object { $_.Key }) -join ',') '1,2,3,4,5,6,0' 'main menu keeps every key listed'
+  $idleStop = $idleRows | Where-Object { $_.Key -eq '3' }
+  Assert-True ($idleStop.Enabled -eq $false -and $idleStop.Label -match 'nothing running') '[3] Stop is dimmed when nothing runs'
+  Assert-True (($idleRows | Where-Object { $_.Key -eq '0' }).Color -ne 'DarkGray') 'Exit does not look disabled'
   $running = [pscustomobject]@{ Running = $true; Record = $null; Remaining = 75 }
   $stopRows = @(Get-MainMenuOptions -State $running | Where-Object { $_.Key -eq '3' })
-  Assert-True ($stopRows.Count -eq 1 -and $stopRows[0].Label -match 'left 1m15s') '[3] Stop with countdown while a run is active'
+  Assert-True ($stopRows.Count -eq 1 -and $stopRows[0].Enabled -and $stopRows[0].Label -match 'left 1m15s') '[3] Stop with countdown while a run is active'
+  Assert-True ((@(Get-MainMenuOptions -State $idle -RefreshDue) | Where-Object { $_.Key -eq '4' }).Label -match 'recommended') '[4] is flagged when a refresh is due'
   $script:OrphanBusy = $true; $script:OrphanCheckAt = Get-Date
-  Assert-True (Test-StopAvailable $idle) 'an untracked stub process also shows [3] Stop'
+  Assert-True (Test-StopAvailable $idle) 'an untracked stub process also enables [3] Stop'
   Assert-True ((@(Get-MainMenuOptions -State $idle) | Where-Object { $_.Key -eq '2' }).Label -match 'blocked') 'custom game shows blocked while a stub process runs'
   $script:OrphanBusy = $false; $script:OrphanCheckAt = [datetime]::MinValue
+
+  Write-Host 'Quests status'
+  Assert-Equal (Format-Age 0.5) 'just now' 'age under a minute'
+  Assert-Equal (Format-Age 463) '7 h 43 min ago' 'age in hours and minutes'
+  Assert-Equal (Format-Age 1440) '1 day ago' 'age of exactly one day'
+  Assert-Equal (Format-Age (2 * 1440 + 300)) '2 days 5 h ago' 'age in days and hours'
+  $fresh = Get-QuestsStatus -Imported $true -Ready 3 -AgeMinutes 10
+  Assert-True ($fresh.ReadyColor -eq 'Green' -and $fresh.AgeColor -eq 'Green' -and -not $fresh.RefreshDue) 'fresh export with quests is green'
+  $aging = Get-QuestsStatus -Imported $true -Ready 3 -AgeMinutes 120
+  Assert-True ($aging.AgeColor -eq 'Yellow' -and -not $aging.RefreshDue) 'export over 1 h is yellow'
+  $stale = Get-QuestsStatus -Imported $true -Ready 3 -AgeMinutes 463
+  Assert-True ($stale.AgeColor -eq 'Red' -and $stale.AgeText -match 'outdated' -and $stale.RefreshDue) 'export over 6 h is red and recommends [4]'
+  $empty = Get-QuestsStatus -Imported $true -Ready 0 -AgeMinutes 10
+  Assert-True ($empty.ReadyColor -eq 'Red' -and $empty.RefreshDue) 'nothing left to play is red and recommends [4]'
+  $none = Get-QuestsStatus -Imported $false -Ready 0 -AgeMinutes $null
+  Assert-True ($none.ReadyColor -eq 'Red' -and $none.AgeText -eq '' -and $none.RefreshDue) 'no export is red'
+  # The export vanishes after the ready check passed (cached parse, file replaced meanwhile).
+  $realQuests = $QuestsFile
+  $realReady = (Get-Item function:Test-QuestsExportReady).ScriptBlock
+  try {
+    Set-Item -Path function:Test-QuestsExportReady -Value { $true }
+    $QuestsFile = Join-Path $tmp 'missing-quests.json'
+    $gone = $null
+    try { $gone = Get-QuestsSummary } catch {}
+    Assert-True ($gone -and $gone.RefreshDue -and $gone.AgeText -eq '') 'a missing export reads as not imported (no throw)'
+  } finally {
+    $QuestsFile = $realQuests
+    Set-Item -Path function:Test-QuestsExportReady -Value $realReady
+  }
+
+  Write-Host 'Key hints'
+  $segs = @(Split-KeyHint '{Enter} select  |  {Esc} back')
+  Assert-Equal (($segs | ForEach-Object { $_.Text }) -join '') 'Enter select  |  Esc back' 'hint markup is stripped'
+  Assert-Equal (($segs | ForEach-Object { $_.Color }) -join ',') 'Cyan,Gray,DarkGray,Gray,Cyan,Gray' 'keys, words and separators get their own colors'
 
   Write-Host 'Import screen'
   $helpText = @(ConvertTo-TitleRows (Get-QuestsHelpRows -Intro 'Welcome!') | ForEach-Object { $_.Text }) -join "`n"

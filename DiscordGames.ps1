@@ -79,6 +79,7 @@ $script:DetectableIndex = $null
 $script:OrphanCheckAt = [datetime]::MinValue
 $script:OrphanBusy = $false
 $script:DetectableIndexAt = [datetime]::MinValue
+$script:ReadyCache = @{ Stamp = ''; Ready = 0 }
 $script:BannerRows = @()
 
 $script:ImportSteps = @(
@@ -173,6 +174,40 @@ function Write-ConsoleRow {
     [Console]::ResetColor()
   } catch {
     Write-Host $Text -ForegroundColor $Fg
+  }
+}
+
+function Split-KeyHint {
+  # '{Enter} select  |  {Esc} back' -> {Text, Color} segments: keys Cyan, words Gray, '|' DarkGray.
+  param([string]$Text)
+  foreach ($part in [regex]::Split($Text, '(\{[^}]*\}|\|)')) {
+    if ($part -eq '') { continue }
+    if ($part -eq '|') { [pscustomobject]@{ Text = $part; Color = 'DarkGray' } }
+    elseif ($part.StartsWith('{') -and $part.EndsWith('}')) { [pscustomobject]@{ Text = $part.Substring(1, $part.Length - 2); Color = 'Cyan' } }
+    else { [pscustomobject]@{ Text = $part; Color = 'Gray' } }
+  }
+}
+
+function Write-HintRow {
+  # Key-hint footer (see Split-KeyHint) painted in place like Write-ConsoleRow.
+  param([int]$Y, [string]$Text)
+  $segs = @(Split-KeyHint $Text)
+  $plain = -join ($segs | ForEach-Object { $_.Text })
+  try {
+    $width = [Math]::Max(20, [Console]::WindowWidth - 1)
+    [Console]::SetCursorPosition(0, $Y)
+    $left = $width
+    foreach ($s in $segs) {
+      if ($left -le 0) { break }
+      $t = if ($s.Text.Length -gt $left) { $s.Text.Substring(0, $left) } else { $s.Text }
+      [Console]::ForegroundColor = $s.Color
+      [Console]::Write($t)
+      $left -= $t.Length
+    }
+    [Console]::ResetColor()
+    [Console]::Write(' ' * [Math]::Max(0, $left))
+  } catch {
+    Write-Host $plain -ForegroundColor Gray
   }
 }
 
@@ -299,10 +334,11 @@ function Select-FromMenuOptions {
     [scriptblock]$OptionsScript = $null,
     $Title = '',
     [scriptblock]$TitleScript = $null,
-    [string]$Footer = 'Up/Down or W/S  |  Enter select  |  Left / B / Esc back',
+    [string]$Footer = '{Up/Down} or {W/S} move  |  {Enter} select  |  {Left} / {B} / {Esc} back',
     [int]$SelectedIndex = 0,
     $SelectedValue = $null,
     [switch]$AllowBack,
+    [switch]$EscapeOnlyBack,   # back only on Esc (main menu: a stray Left/B must not exit)
     [switch]$MultiSelect,
     [int]$RefreshMs = 0
   )
@@ -374,7 +410,7 @@ function Select-FromMenuOptions {
         $y++
       }
       Write-ConsoleRow -Y $y -Text ''
-      Write-ConsoleRow -Y ($y + 1) -Text $Footer -Fg DarkGray
+      Write-HintRow -Y ($y + 1) -Text $Footer
 
       $key = Read-ConsoleKey -TimeoutMs $RefreshMs
       if ($null -eq $key) { continue }
@@ -398,7 +434,7 @@ function Select-FromMenuOptions {
           return $opts[$idx].Value
         }
       } elseif ($action -eq 'back') {
-        if ($AllowBack) { return $null }
+        if ($AllowBack -and (-not $EscapeOnlyBack -or [string]$key.Key -eq 'Escape')) { return $null }
       } elseif ($action -like 'num:*') {
         $digit = $action.Substring(4)
         if (-not $MultiSelect) {
@@ -434,7 +470,7 @@ function Confirm-MenuAction {
     [pscustomobject]@{ Key = '0'; Label = $CancelLabel;  Color = $CancelColor;  Enabled = $true; Value = 'cancel' }
   )
   $choice = Select-FromMenuOptions -Options $options -Title $rows.ToArray() `
-    -Footer 'Up/Down or W/S  |  Enter select  |  Left / B / Esc cancel' -AllowBack
+    -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {Left} / {B} / {Esc} cancel' -AllowBack
   return ($choice -eq 'confirm')
 }
 
@@ -719,6 +755,59 @@ function Get-PlayableQuests {
   }
   return @($rows | Where-Object { $_ -and $_.IsPlayable -and ($done -notcontains $_.Id) } |
     Sort-Object @{ Expression = { if ($_.ExpiresAt) { $_.ExpiresAt } else { [datetime]::MaxValue } } }, Name)
+}
+
+function Format-Age {
+  # 'just now', '12 min ago', '7 h 43 min ago', '2 days 5 h ago'.
+  param([double]$Minutes)
+  $m = [int][Math]::Floor([Math]::Max(0, $Minutes))
+  if ($m -lt 1) { return 'just now' }
+  if ($m -lt 60) { return "$m min ago" }
+  $h = [int][Math]::Floor($m / 60)
+  if ($h -lt 24) { return "$h h $($m % 60) min ago" }
+  $d = [int][Math]::Floor($h / 24)
+  $unit = if ($d -eq 1) { 'day' } else { 'days' }
+  if ($h % 24 -eq 0) { return "$d $unit ago" }
+  return "$d $unit $($h % 24) h ago"
+}
+
+function Get-QuestsStatus {
+  <#
+    Main-menu quests lines, coloured by what the user should do: Green = good, Yellow = getting
+    old, Red = re-import now. RefreshDue highlights [4]. The export is a snapshot, so progress
+    made since is missing from it; after 6 h it is treated as outdated.
+  #>
+  param([bool]$Imported, [int]$Ready, $AgeMinutes)
+  if (-not $Imported) {
+    return [pscustomobject]@{
+      ReadyText = 'none imported yet — use [4] Import / refresh quests'; ReadyColor = 'Red'
+      AgeText = ''; AgeColor = 'Gray'; RefreshDue = $true
+    }
+  }
+  $readyText = if ($Ready -gt 0) { "$Ready ready to play" } else { 'none left to play — accept new quests in Discord, then re-import with [4]' }
+  $readyColor = if ($Ready -gt 0) { 'Green' } else { 'Red' }
+  $age = Format-Age $AgeMinutes
+  if ($AgeMinutes -ge 360) { $ageText = "updated $age — likely outdated, re-import with [4]"; $ageColor = 'Red' }
+  elseif ($AgeMinutes -ge 60) { $ageText = "updated $age — re-import with [4] if quests look wrong"; $ageColor = 'Yellow' }
+  else { $ageText = "updated $age"; $ageColor = 'Green' }
+  return [pscustomobject]@{
+    ReadyText = $readyText; ReadyColor = $readyColor; AgeText = $ageText; AgeColor = $ageColor
+    RefreshDue = ($Ready -eq 0 -or $AgeMinutes -ge 360)
+  }
+}
+
+function Get-QuestsSummary {
+  # Live inputs for Get-QuestsStatus. The ready count is cached until the export, the local
+  # completed list, or the minute changes, so the 1 s menu refresh stays cheap.
+  $fi = Get-Item -LiteralPath $QuestsFile -ErrorAction SilentlyContinue   # may vanish mid-refresh
+  if (-not $fi -or -not (Test-QuestsExportReady)) { return Get-QuestsStatus -Imported $false -Ready 0 -AgeMinutes $null }
+  $doneAt = 0
+  if (Test-Path -LiteralPath $QuestsCompletedFile) { $doneAt = (Get-Item -LiteralPath $QuestsCompletedFile).LastWriteTimeUtc.Ticks }
+  $stamp = '{0}|{1}|{2}|{3}' -f $fi.Length, $fi.LastWriteTimeUtc.Ticks, $doneAt, (Get-Date).ToString('yyyyMMddHHmm')
+  if ($script:ReadyCache.Stamp -ne $stamp) {
+    $script:ReadyCache = @{ Stamp = $stamp; Ready = @(Get-PlayableQuests).Count }
+  }
+  return Get-QuestsStatus -Imported $true -Ready $script:ReadyCache.Ready -AgeMinutes ((Get-Date) - $fi.LastWriteTime).TotalMinutes
 }
 
 function Get-QuestRunSeconds {
@@ -1772,7 +1861,7 @@ function Invoke-QuestPicker {
       }
     })
     $picked = Select-FromMenuOptions -Options $options -Title $header -MultiSelect -AllowBack `
-      -Footer 'Space toggle  |  A all  |  N none  |  Enter continue  |  Left / B / Esc back'
+      -Footer '{Space} toggle  |  {A} all  |  {N} none  |  {Enter} continue  |  {Left} / {B} / {Esc} back'
     if ($null -eq $picked) { return }
     $selected = @($picked)
     $n = $selected.Count
@@ -1879,7 +1968,7 @@ function Show-Credits {
       [pscustomobject]@{ Key = [string]($i + 1); Label = $links[$i].Label; Color = $links[$i].Color; Enabled = $true; Value = [string]$i }
     }) + [pscustomobject]@{ Key = '0'; Label = 'Back to main menu'; Color = 'DarkGray'; Enabled = $true; Value = 'back' }
     $choice = Select-FromMenuOptions -Options $options -Title $title -SelectedIndex $selected -AllowBack `
-      -Footer 'Up/Down or W/S  |  Enter open  |  Left / B / Esc back'
+      -Footer '{Up/Down} or {W/S} move  |  {Enter} open  |  {Left} / {B} / {Esc} back'
     if ($null -eq $choice -or $choice -eq 'back') { return }
     $selected = [int]$choice
     try {
@@ -1907,22 +1996,24 @@ function Test-StopAvailable {
 }
 
 function Get-MainMenuOptions {
-  # Main menu rows. [3] Stop is listed only when there is something to stop; the other
-  # keys keep their numbers either way.
-  param($State)
+  # Main menu rows. [3] Stop is always listed, dimmed and skipped by the cursor when there is
+  # nothing to stop. DarkGray means unavailable here, so Exit stays Gray.
+  param($State, [switch]$RefreshDue)
   $stoppable = Test-StopAvailable $State
-  $stopLabel = if ($State.Running -and $null -ne $State.Remaining) { "Stop current activity  (left $(Format-SecondsShort $State.Remaining))" } else { 'Stop current activity' }
+  if ($State.Running -and $null -ne $State.Remaining) { $stopLabel = "Stop current activity  (left $(Format-SecondsShort $State.Remaining))" }
+  elseif ($stoppable) { $stopLabel = 'Stop current activity' }
+  else { $stopLabel = 'Stop current activity  (nothing running)' }
   $customLabel = if ($stoppable) { 'Custom game activity (blocked — activity already running)' } else { 'Custom game activity (any game)' }
-  $rows = @(
-    [pscustomobject]@{ Key = '1'; Label = 'Choose quests and start'; Color = 'Green'; Enabled = $true; Value = '1' }
-    [pscustomobject]@{ Key = '2'; Label = $customLabel;              Color = 'White'; Enabled = $true; Value = '2' }
-  )
-  if ($stoppable) { $rows += [pscustomobject]@{ Key = '3'; Label = $stopLabel; Color = 'Yellow'; Enabled = $true; Value = '3' } }
-  $rows + @(
-    [pscustomobject]@{ Key = '4'; Label = 'Import / refresh quests'; Color = 'Green';    Enabled = $true; Value = '4' }
-    [pscustomobject]@{ Key = '5'; Label = 'Open tool folder';        Color = 'White';    Enabled = $true; Value = '5' }
-    [pscustomobject]@{ Key = '6'; Label = 'Credits';                 Color = 'White';    Enabled = $true; Value = '6' }
-    [pscustomobject]@{ Key = '0'; Label = 'Exit';                    Color = 'DarkGray'; Enabled = $true; Value = '0' }
+  $importLabel = if ($RefreshDue) { 'Import / refresh quests  (recommended)' } else { 'Import / refresh quests' }
+  $importColor = if ($RefreshDue) { 'Yellow' } else { 'White' }
+  @(
+    [pscustomobject]@{ Key = '1'; Label = 'Choose quests and start'; Color = 'Green';      Enabled = $true;       Value = '1' }
+    [pscustomobject]@{ Key = '2'; Label = $customLabel;              Color = 'White';      Enabled = $true;       Value = '2' }
+    [pscustomobject]@{ Key = '3'; Label = $stopLabel;                Color = 'Yellow';     Enabled = $stoppable;  Value = '3' }
+    [pscustomobject]@{ Key = '4'; Label = $importLabel;              Color = $importColor; Enabled = $true;       Value = '4' }
+    [pscustomobject]@{ Key = '5'; Label = 'Open tool folder';        Color = 'White';      Enabled = $true;       Value = '5' }
+    [pscustomobject]@{ Key = '6'; Label = 'Credits';                 Color = 'White';      Enabled = $true;       Value = '6' }
+    [pscustomobject]@{ Key = '0'; Label = 'Exit';                    Color = 'Gray';       Enabled = $true;       Value = '0' }
   )
 }
 
@@ -1934,27 +2025,29 @@ function Invoke-InteractiveMenu {
 
   $titleScript = {
     $a = Get-ActivityState
-    if (Test-QuestsExportReady) {
-      $note = 'updated {0:N0} min ago' -f ((Get-Date) - (Get-Item -LiteralPath $QuestsFile).LastWriteTime).TotalMinutes
-    } else {
-      $note = 'empty — import Discord export (menu [4])'
-    }
-    @($script:BannerRows) + @(
+    $q = Get-QuestsSummary
+    $rows = @($script:BannerRows) + @(
       ''
       [pscustomobject]@{ Text = "  Status: $($a.StatusLine)"; Color = 'Green' }
-      "  Quests: $([IO.Path]::GetFileName($QuestsFile))  ($note)"
-      ''
+      [pscustomobject]@{ Text = "  Quests: $($q.ReadyText)"; Color = $q.ReadyColor }
     )
+    if ($q.AgeText) { $rows += [pscustomobject]@{ Text = "  Export: $($q.AgeText)"; Color = $q.AgeColor } }
+    $rows + ''
   }
-  # Rebuilt every frame so [3] appears only while something runs and its countdown matches
-  # the status line.
-  $optionsScript = { Get-MainMenuOptions -State (Get-ActivityState) }
+  # Rebuilt every frame so [3] turns on while something runs and its countdown matches the
+  # status line.
+  # A failed refresh must never empty the list: an empty menu returns $null, which means Exit.
+  $optionsScript = {
+    $due = $false
+    try { $due = [bool](Get-QuestsSummary).RefreshDue } catch {}
+    Get-MainMenuOptions -State (Get-ActivityState) -RefreshDue:$due
+  }
 
   while ($true) {
     $script:OrphanCheckAt = [datetime]::MinValue   # recheck right away after any action
-    $choice = Select-FromMenuOptions -OptionsScript $optionsScript -TitleScript $titleScript `
-      -Footer 'Up/Down or W/S move  |  Enter select  |  number keys still work' -SelectedValue $selected -RefreshMs 1000
-    if ($null -eq $choice) { continue }
+    $choice = Select-FromMenuOptions -OptionsScript $optionsScript -TitleScript $titleScript -AllowBack -EscapeOnlyBack `
+      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{6} shortcut  |  {Esc} exit' -SelectedValue $selected -RefreshMs 1000
+    if ($null -eq $choice) { $choice = '0' }   # Esc = Exit
     $selected = [string]$choice
 
     Clear-UiScreen
