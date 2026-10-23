@@ -1497,9 +1497,20 @@ function Wait-WithControls {
     [ValidateSet('Detach', 'Queue')][string]$Mode = 'Detach',
     [datetime]$SkipFloorUntil = [datetime]::MinValue,
     [int]$TotalSeconds = 0,
-    [switch]$ShowCountdown
+    [switch]$ShowCountdown,
+    [string[]]$Footer = @()   # key-hint rows (Write-HintRow markup) drawn below the countdown
   )
   $unbounded = ($Until -eq [datetime]::MaxValue)
+  # Reserve a blank line, the countdown row, a blank line and the footer rows, so the key
+  # hints sit at the bottom. $row is the countdown row.
+  $row = -1
+  $reserved = 3 + $Footer.Count
+  if ($ShowCountdown) {
+    for ($n = 0; $n -lt $reserved; $n++) { Write-Host '' }
+    try { $row = [Console]::CursorTop - $reserved + 1 } catch {}
+    if ($row -ge 1) { for ($f = 0; $f -lt $Footer.Count; $f++) { Write-HintRow -Y ($row + 2 + $f) -Text $Footer[$f] } }
+    else { $row = -1 }
+  }
   $prevCtrlC = $false
   $ctrlCArmed = $false
   try { $prevCtrlC = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $true; $ctrlCArmed = $true } catch {}
@@ -1535,24 +1546,46 @@ function Wait-WithControls {
         }
       } catch {}
 
-      if ($ShowCountdown -and -not $unbounded) {
-        $left = [int][Math]::Max(0, [Math]::Ceiling(($Until - $now).TotalSeconds))
-        $hint = if ($Mode -eq 'Queue') { 'S skip  Q/Left exit' } else { 'Enter/B/Left menu' }
-        if ($Record) {
+      if ($ShowCountdown) {
+        # MaxValue (open-ended) is centuries away and overflows [int], so only timed waits count down.
+        $left = 0
+        if (-not $unbounded) { $left = [int][Math]::Max(0, [Math]::Ceiling(($Until - $now).TotalSeconds)) }
+        if ($unbounded) {
+          $line = '  Running  ·  no time limit'
+        } elseif ($Record) {
           $pct = if ($TotalSeconds -gt 0) { [int][Math]::Min(100, [Math]::Max(0, [Math]::Round((($TotalSeconds - $left) / [double]$TotalSeconds) * 100))) } else { 0 }
-          Write-Host ('  {0,-10} left   ends {1}   {2,3}%  {3}   ' -f (Format-SecondsShort $left), $Until.ToString('HH:mm:ss'), $pct, $hint) -NoNewline
+          $line = '  {0} left  ·  ends {1}  {2} {3}%' -f (Format-SecondsShort $left), $Until.ToString('HH:mm:ss'), (Format-ProgressBar $pct), $pct
         } else {
-          Write-Host ('  Gap: {0,-10}  {1}   ' -f (Format-SecondsShort $left), $hint) -NoNewline
+          $line = '  Next quest in {0}  ·  at {1}' -f (Format-SecondsShort $left), $Until.ToString('HH:mm:ss')
         }
-        Write-Host "`r" -NoNewline
+        if ($row -ge 0) { Write-ConsoleRow -Y $row -Text $line -Fg White }
+        else { Write-Host ($line + '   ') -NoNewline; Write-Host "`r" -NoNewline }
       }
       Start-Sleep -Milliseconds 250
     }
   } finally {
     if ($ctrlCArmed) { try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {} }
-    if ($ShowCountdown) { Write-Host '' }
+    if ($ShowCountdown) {
+      # The hints are stale once the wait ends: clear them and continue under the countdown.
+      # Without cursor control, just end the \r countdown line.
+      $moved = $false
+      if ($row -ge 0) {
+        try {
+          for ($f = 0; $f -lt $Footer.Count; $f++) { Write-ConsoleRow -Y ($row + 2 + $f) -Text '' }
+          [Console]::SetCursorPosition(0, $row + 1); $moved = $true
+        } catch {}
+      }
+      if (-not $moved) { Write-Host '' }
+    }
     Clear-KeyBuffer
   }
+}
+
+function Format-ProgressBar {
+  # '[####----------------]' for 0-100 %, ASCII so every console font renders it.
+  param([int]$Percent, [int]$Width = 20)
+  $fill = [int][Math]::Round([Math]::Min(100, [Math]::Max(0, $Percent)) * $Width / 100)
+  return '[' + ('#' * $fill) + ('-' * ($Width - $fill)) + ']'
 }
 
 function Wait-SingleRun {
@@ -1574,12 +1607,11 @@ function Wait-SingleRun {
   } else {
     Write-Host '  Note  : open-ended run — it stays up until you stop it' -ForegroundColor DarkGray
   }
-  Write-Host ''
-  Write-Host '  Enter / B / Esc  = return to menu  (activity keeps running)' -ForegroundColor Yellow
-  Write-Host '  Stop early       = return to menu, then [3] Stop' -ForegroundColor DarkGray
-  Write-Host ''
-
-  $result = Wait-WithControls -Record $Record -Until $until -Mode Detach -ShowCountdown -TotalSeconds ([int]$Record.DurationSeconds)
+  $footer = @(
+    '{Enter} / {Esc} / {Left} / {B} back to menu  |  the activity keeps running'
+    'To stop early: back to menu, then {3} Stop'
+  )
+  $result = Wait-WithControls -Record $Record -Until $until -Mode Detach -ShowCountdown -TotalSeconds ([int]$Record.DurationSeconds) -Footer $footer
   Write-Host ''
   if ($result -eq 'detach') {
     Write-Ok 'Back to menu — activity keeps running.'
@@ -1699,11 +1731,9 @@ function Invoke-QuestRun {
       Write-Host ("  [{0}/{1}] {2}" -f $i, $Quests.Count, $q.Name) -ForegroundColor Green
       Write-Host ("  Game  : {0}" -f $rec.Game)
       Write-Host ("  Ends  : {0}" -f $until.ToString('HH:mm:ss'))
-      Write-Host ''
-      Write-Host '  S skip  |  Q / Esc / Left / B exit queue  |  activity window buttons' -ForegroundColor DarkGray
-      Write-Host ''
 
-      $result = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $secs
+      $result = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $secs `
+        -Footer '{S} skip quest  |  {Q} / {Esc} / {Left} / {B} exit queue  |  or use the activity window buttons'
       Write-Host ''
       if ($result -eq 'stop') {
         [void](Stop-Activity -Quiet)
@@ -1729,12 +1759,10 @@ function Invoke-QuestRun {
     if ($queueStopped) { break }
     if ($i -lt $Quests.Count) {
       $gap = Get-Random -Minimum 30 -Maximum 61
-      Write-Host ''
-      Write-Host ("  Next in {0} (at {1})" -f (Format-SecondsShort $gap), (Get-Date).AddSeconds($gap).ToString('HH:mm:ss')) -ForegroundColor DarkGray
-      Write-Host '  S = skip gap  |  Q / Esc / Left / B = exit queue' -ForegroundColor DarkGray
       $gapEnd = (Get-Date).AddSeconds($gap)
       $floor = (Get-Date).AddSeconds([Math]::Min(15, $gap))
-      $gapResult = Wait-WithControls -Until $gapEnd -Mode Queue -SkipFloorUntil $floor -ShowCountdown
+      $gapResult = Wait-WithControls -Until $gapEnd -Mode Queue -SkipFloorUntil $floor -ShowCountdown `
+        -Footer '{S} skip the wait (after 15 s)  |  {Q} / {Esc} / {Left} / {B} exit queue'
       Clear-RunFlags
       if ($gapResult -eq 'stop') {
         Write-Warn2 'Queue stopped during gap.'

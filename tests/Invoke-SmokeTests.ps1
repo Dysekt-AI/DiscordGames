@@ -229,6 +229,13 @@ try {
   Assert-Equal (($segs | ForEach-Object { $_.Text }) -join '') 'Enter select  |  Esc back' 'hint markup is stripped'
   Assert-Equal (($segs | ForEach-Object { $_.Color }) -join ',') 'Cyan,Gray,DarkGray,Gray,Cyan,Gray' 'keys, words and separators get their own colors'
 
+  Write-Host 'Countdown'
+  Assert-Equal (Format-ProgressBar 0) '[--------------------]' 'empty progress bar'
+  Assert-Equal (Format-ProgressBar 15) '[###-----------------]' 'partial progress bar'
+  Assert-Equal (Format-ProgressBar 140) '[####################]' 'progress bar caps at 100%'
+  $gapResult = Wait-WithControls -Until (Get-Date).AddMilliseconds(600) -Mode Queue -ShowCountdown -Footer '{S} skip  |  {Q} exit'
+  Assert-Equal $gapResult 'elapsed' 'countdown with a footer still ends on time'
+
   Write-Host 'Import screen'
   $helpText = @(ConvertTo-TitleRows (Get-QuestsHelpRows -Intro 'Welcome!') | ForEach-Object { $_.Text }) -join "`n"
   Assert-True ($helpText -match 'Welcome!') 'first-run intro is part of the import screen'
@@ -318,6 +325,18 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $stub)) 'stub removed after elapsed run'
   } finally {
     if (-not $live.HasExited) { Stop-Process -Id $live.Id -Force -ErrorAction SilentlyContinue }
+  }
+
+  # An open-ended run's countdown waits until the host exits instead of failing on MaxValue.
+  $short = Start-Process ping.exe -ArgumentList '-n', '3', '127.0.0.1' -PassThru -WindowStyle Hidden
+  try {
+    [void](New-FakeRun 'run-open' 'q-fake-open' -ProcessId $short.Id -ExeName 'ping.exe')
+    $rec = Get-Content -LiteralPath (Get-RunPath 'active.json') -Raw | ConvertFrom-Json
+    $openResult = 'threw'
+    try { $openResult = Wait-WithControls -Record $rec -Until ([datetime]::MaxValue) -ShowCountdown -Footer '{Enter} back' } catch {}
+    Assert-True ($openResult -ne 'threw' -and $short.HasExited) 'open-ended countdown waits for the host to exit'
+  } finally {
+    if (-not $short.HasExited) { Stop-Process -Id $short.Id -Force -ErrorAction SilentlyContinue }
   }
 
   # Only folders this tool marked as stubs are cleaned up or scanned; real games are left alone.
