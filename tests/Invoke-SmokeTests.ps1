@@ -9,11 +9,12 @@ $repo = Split-Path -Parent $PSScriptRoot
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('dg-smoke-' + [guid]::NewGuid().ToString('N'))
 $script:failures = 0
 $script:checks = 0
+$script:failedMessages = New-Object System.Collections.Generic.List[string]
 
 function Assert-True($cond, [string]$msg) {
   $script:checks++
   if ($cond) { Write-Host "  ok   $msg" -ForegroundColor DarkGray }
-  else { $script:failures++; Write-Host "  FAIL $msg" -ForegroundColor Red }
+  else { $script:failures++; $script:failedMessages.Add($msg); Write-Host "  FAIL $msg" -ForegroundColor Red }
 }
 function Assert-Equal($actual, $expected, [string]$msg) {
   $ok = ("$actual" -eq "$expected")
@@ -164,6 +165,16 @@ try {
       [pscustomobject]@{ Key = '1'; Label = 'One'; Color = 'Gray'; Enabled = $true; Value = '1' }
       [pscustomobject]@{ Key = '0'; Label = 'Exit'; Color = 'Gray'; Enabled = $true; Value = '0' }
     )
+    # A refresh that throws after the first frame keeps the last rows (an empty list would turn
+    # Enter into $null, which the main menu treats as Exit).
+    $script:menuFrame = 0
+    $flaky = {
+      $script:menuFrame++
+      if ($script:menuFrame -gt 1) { throw 'refresh failed' }
+      [pscustomobject]@{ Key = '1'; Label = 'One'; Color = 'Gray'; Enabled = $true; Value = '1' }
+    }
+    Send-Keys @($enter)
+    Assert-Equal (Invoke-Prompt { Select-FromMenuOptions -OptionsScript $flaky }) '1' 'a failed menu refresh keeps the last good rows'
     Send-Keys @($esc)
     Assert-True ($null -eq (Invoke-Prompt { Select-FromMenuOptions -Options $twoRows -AllowBack -EscapeOnlyBack })) 'Esc leaves the main menu'
     Send-Keys @($left, $enter)
@@ -327,6 +338,31 @@ try {
     if (-not $live.HasExited) { Stop-Process -Id $live.Id -Force -ErrorAction SilentlyContinue }
   }
 
+  # Stop never kills a recorded PID that now belongs to a different program (PID reuse).
+  $other = Start-Process cmd.exe -ArgumentList '/k', 'rem smoke-test fixture' -PassThru -WindowStyle Hidden
+  try {
+    [void](New-FakeRun 'run-reused' 'q-fake-reused' -ProcessId $other.Id -ExeName 'x.exe')
+    [void](Stop-Activity -Quiet)
+    Assert-True (-not $other.WaitForExit(1000)) 'Stop leaves a reused PID alone'
+  } finally {
+    if (-not $other.HasExited) { Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue }
+  }
+
+  # A single quest that fails to start pauses on the error instead of clearing it after 3 s.
+  $realResolve = (Get-Item function:Resolve-QuestLaunch).ScriptBlock
+  $realPause = (Get-Item function:Wait-ForUserContinue).ScriptBlock
+  try {
+    Set-Item -Path function:Resolve-QuestLaunch -Value { throw 'detectable list unavailable' }
+    $script:paused = $false
+    Set-Item -Path function:Wait-ForUserContinue -Value { $script:paused = $true }
+    $one = [pscustomobject]@{ Id = 'q-start-fail'; Name = 'Fail'; App = 'Test Game'; AppIds = @('1'); Target = 60; Progress = 0 }
+    Invoke-QuestRun -Quests @($one) *> $null
+    Assert-True $script:paused 'single-quest start error waits for a key'
+  } finally {
+    Set-Item -Path function:Resolve-QuestLaunch -Value $realResolve
+    Set-Item -Path function:Wait-ForUserContinue -Value $realPause
+  }
+
   # An open-ended run's countdown waits until the host exits instead of failing on MaxValue.
   $short = Start-Process ping.exe -ArgumentList '-n', '3', '127.0.0.1' -PassThru -WindowStyle Hidden
   try {
@@ -394,6 +430,8 @@ try {
 
 Write-Host ''
 if ($script:failures -gt 0) {
+  # Menu tests clear the screen, so repeat the failures where they can't be wiped.
+  foreach ($m in $script:failedMessages) { Write-Host "  FAIL $m" -ForegroundColor Red }
   Write-Host "$($script:failures) of $($script:checks) checks FAILED" -ForegroundColor Red
   exit 1
 }

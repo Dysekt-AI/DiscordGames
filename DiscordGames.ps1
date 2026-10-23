@@ -366,7 +366,8 @@ function Select-FromMenuOptions {
       if ($OptionsScript) {
         # Keep the cursor on the same item when rows appear or disappear.
         $current = $opts[$idx].Value
-        $opts = @(& $getOptions)
+        $fresh = @(& $getOptions)
+        if ($fresh.Count -gt 0) { $opts = $fresh }   # a failed refresh keeps the last good rows
         $hit = & $findValue $opts $current
         if ($hit -ge 0) { $idx = $hit } elseif ($idx -ge $opts.Count) { $idx = $opts.Count - 1 }
       }
@@ -1308,7 +1309,9 @@ function Stop-Activity {
   $targets = New-Object System.Collections.Generic.List[object]
   if ($rec -and $rec.Pid) {
     $proc = Get-Process -Id ([int]$rec.Pid) -ErrorAction SilentlyContinue
-    if ($proc) {
+    # Same check as Get-ActivityState: a reused PID belongs to someone else, so never kill it.
+    $expectedName = [IO.Path]::GetFileNameWithoutExtension([string]$rec.ExePath)
+    if ($proc -and $proc.ProcessName -eq $expectedName) {
       foreach ($c in @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $([int]$rec.Pid)" -ErrorAction SilentlyContinue)) {
         $targets.Add(@{ Id = [int]$c.ProcessId; Name = $c.Name })
       }
@@ -1751,8 +1754,9 @@ function Invoke-QuestRun {
         Write-Warn2 "Stopped early: $($q.Name) (not marked complete)"
       }
     } catch {
-      Write-Err2 "Quest error (continuing to next): $_"
+      if ($multi) { Write-Err2 "Quest error (continuing to next): $_" } else { Write-Err2 "Quest error: $_" }
       try { [void](Stop-Activity -Quiet) } catch {}
+      if (-not $multi) { Wait-ForUserContinue; return }   # let the user read why it failed
       Start-Sleep -Seconds 3
     }
 
@@ -2068,7 +2072,9 @@ function Invoke-InteractiveMenu {
   $optionsScript = {
     $due = $false
     try { $due = [bool](Get-QuestsSummary).RefreshDue } catch {}
-    Get-MainMenuOptions -State (Get-ActivityState) -RefreshDue:$due
+    $state = $null
+    try { $state = Get-ActivityState } catch {}
+    Get-MainMenuOptions -State $state -RefreshDue:$due
   }
 
   while ($true) {
