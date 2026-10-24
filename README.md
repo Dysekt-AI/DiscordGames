@@ -119,7 +119,7 @@ Release downloads already include PowerShell 7 and do not need this step.
 | Status not showing | Activity Privacy; restart Discord from tray |
 | Scripts / policy errors | Use **`Start Discord Games.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
-| Messy `Games\` folder | Stubs are cleaned up after runs when no process is using them; or delete `Games\` anytime |
+| Messy `Games\` folder | Stubs are cleaned up after runs when no process is using them; or delete the default `Games\` folder while nothing is running (with a custom `-GamesRoot`, delete only folders that contain `.discordgames-stub`) |
 
 ---
 

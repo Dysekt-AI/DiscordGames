@@ -418,6 +418,21 @@ try {
   Assert-True (Test-Path -LiteralPath (Join-Path $userDir 'save.dat')) 'startup cleanup keeps folders it did not adopt'
   Remove-Item -LiteralPath $userDir, $emptyDir -Recurse -Force
 
+  # A subfolder that can't be listed may hide user files, so the folder is never adopted.
+  $lockedStub = Join-Path $GamesRoot 'Locked Stub'
+  $lockedSub = Join-Path $lockedStub 'private'
+  New-Item -ItemType Directory -Force -Path $lockedSub | Out-Null
+  Copy-Item "$env:SystemRoot\System32\mshta.exe" (Join-Path $lockedStub 'game.exe')
+  Set-Content -LiteralPath (Join-Path $lockedSub 'save.dat') -Value 'keep me'
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  & icacls.exe $lockedSub /deny "*${sid}:(RD)" | Out-Null
+  try {
+    Assert-True (-not (Test-LegacyStub $lockedStub)) 'a folder with an unreadable subfolder is never adopted'
+  } finally {
+    & icacls.exe $lockedSub /remove:d "*$sid" | Out-Null
+  }
+  Remove-Item -LiteralPath $lockedStub -Recurse -Force
+
   Set-Content -LiteralPath (Get-RunPath 'skip.flag') -Value 'x'
   Assert-Equal (Get-RunFlag) 'skip' 'skip flag detected'
   Set-Content -LiteralPath (Get-RunPath 'stop.flag') -Value 'x'
