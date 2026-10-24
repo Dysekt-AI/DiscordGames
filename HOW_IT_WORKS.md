@@ -168,7 +168,7 @@ Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Star
 | Immediate host exit | Detectable path wrong; `mshta.exe` blocked; host file path issues |
 | Status never appears | Activity Privacy off; Discord not restarted; non-matching exe suffix |
 | Queue stuck mid | User closed the main window; the activity ends on its own |
-| Leftover `Games\` folder | Cleared automatically at next start; or delete it |
+| Leftover `Games\` folder | Marked stubs are cleared automatically at next start; by hand, delete only folders with `.discordgames-stub` |
 
 ## Testing
 
