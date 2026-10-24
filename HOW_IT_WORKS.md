@@ -63,7 +63,7 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 1. Discord publishes detectable apps: `https://discord.com/api/applications/detectable`.
 2. Each Windows entry lists executable path **suffixes** (e.g. `win64/...shipping.exe`).
 3. The tool resolves a game (quest app name or free-text search), prefers shipping/client binaries over launchers / anti-cheat stubs (`Get-PreferredExecutable`), copies `mshta.exe` to `Games\<GameName>\<suffix>`, and launches it on `data\.run\activity-host.hta`.
-4. Each stub folder gets a `.discordgames-stub` marker. After any run ends, `Games\<GameName>\` is deleted (cheap to recreate); marked leftovers are also cleared at startup when nothing is running. Folders without the marker are never deleted, reused, or scanned, so a custom `-GamesRoot` that holds real games is safe. One exception, in the default `Games\` folder only: a markerless folder from an older version is adopted (marked, then cleaned up) when the whole folder can be read and every file in it is a copy of `mshta.exe`, `powershell.exe` or `cmd.exe` (SHA-256 match). Empty folders and folders with any other file are left alone.
+4. Each stub folder gets a `.discordgames-stub` marker. After any run ends, `Games\<GameName>\` is deleted (cheap to recreate) unless a process still uses it; marked leftovers are also cleared at startup when nothing is running. Folders without the marker are never deleted, reused, or scanned, so a custom `-GamesRoot` that holds real games is safe. One exception, in the default `Games\` folder only: a markerless folder from an older version is adopted (marked, then cleaned up) when the whole folder can be read and every file in it is a copy of `mshta.exe`, `powershell.exe` or `cmd.exe` (SHA-256 match). Empty folders and folders with any other file are left alone.
 
 `mshta.exe` is the only host: a renamed `powershell.exe`/`cmd.exe` console loses foreground to Windows Terminal, so Discord never sees it. If `mshta.exe` is missing the tool stops with a clear error.
 
@@ -97,7 +97,7 @@ Marking complete only affects **local** menu hiding until the export is refreshe
 ## Quest flow (offline)
 
 1. User imports `quests/@me` JSON into `Your_Quests.json` (DevTools Network tab — no token in this tool).
-2. `Read-QuestsExport` parses it (memoized by size + mtime); `ConvertTo-QuestRow` reduces each quest using Discord's snake_case schema. Exports saved by older versions in camelCase no longer parse; copy a fresh `quests/@me` response from the Network tab and import it again with **[4]**.
+2. `Read-QuestsExport` parses it (memoized by size + mtime); `ConvertTo-QuestRow` reduces each quest using Discord's snake_case schema. Exports saved by older versions in camelCase still load but yield no usable quest rows; copy a fresh `quests/@me` response from the Network tab and import it again with **[4]**.
 3. **[1]** (`Get-PlayableQuests`) lists quests that are `PLAY_ON_DESKTOP`, **ENROLLED** (`user_status.enrolled_at`), not completed/claimed, inside their active window, for a real game app (not "Discord"), and not in `quests.completed.json`.
 
 **AVAILABLE vs ENROLLED:** Discord only tracks playtime after accept. AVAILABLE quests need accept → re-import → then **[1]**.

@@ -427,9 +427,14 @@ try {
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   & icacls.exe $lockedSub /deny "*${sid}:(RD)" | Out-Null
   try {
+    Assert-Equal $LASTEXITCODE 0 'deny ACL applied to the test subfolder'
+    $probe = $null
+    $null = Get-ChildItem -LiteralPath $lockedSub -Force -ErrorAction SilentlyContinue -ErrorVariable probe
+    Assert-True ([bool]$probe) 'the test subfolder cannot be listed'
     Assert-True (-not (Test-LegacyStub $lockedStub)) 'a folder with an unreadable subfolder is never adopted'
   } finally {
     & icacls.exe $lockedSub /remove:d "*$sid" | Out-Null
+    Assert-Equal $LASTEXITCODE 0 'deny ACL removed from the test subfolder'
   }
   Remove-Item -LiteralPath $lockedStub -Recurse -Force
 
