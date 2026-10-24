@@ -1211,7 +1211,10 @@ function Test-StubFolder([string]$Path) {
 function Test-LegacyStub([string]$Path) {
   # A stub from before the marker: it holds only renamed copies of the Windows host binaries
   # older versions used (mshta / powershell / cmd). Anything else in it means it is not ours.
-  $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
+  $listErrors = $null
+  $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable listErrors)
+  # A subfolder that can't be listed may hold user files, so only a fully listed folder counts.
+  if ($listErrors) { return $false }
   if ($files.Count -eq 0) { return $false }
   $known = @{}
   foreach ($dir in "$env:SystemRoot\System32", "$env:SystemRoot\SysWOW64", "$env:SystemRoot\System32\WindowsPowerShell\v1.0", "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0") {
