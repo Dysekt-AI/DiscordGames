@@ -68,9 +68,10 @@ Footer text: `{Up/Down} or {W/S} move  |  {Enter} select  |  {Left} / {B} / {Esc
 words Gray and `|` DarkGray.
 
 Colors carry meaning: Green = good / main action, Yellow = needs attention, Red = act now
-(e.g. outdated quests export), DarkGray = unavailable (disabled rows the cursor skips). Don't
-use DarkGray for options that still work. Keep menu numbers stable: show an unavailable
-option disabled (`Enabled = $false`) rather than hiding it.
+(e.g. outdated quests export), DarkGray = unavailable (disabled rows the cursor skips) or
+secondary (Back / Cancel rows, quests that can't be started). On the main menu, DarkGray means
+unavailable only, so Exit stays Gray. Keep menu numbers stable: show an unavailable option
+disabled (`Enabled = $false`) rather than hiding it.
 
 ### How to render a choice
 
