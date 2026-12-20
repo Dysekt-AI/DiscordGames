@@ -46,8 +46,10 @@ tests/               # smoke tests (repo only)
 
 | Path | Role |
 |------|------|
-| `Start Discord Games.cmd` | Portable double-click entry; bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass` |
+| `Start Discord Games.cmd` | Portable double-click entry; runs the pre-launch updater, then bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass` |
 | `DiscordGames.ps1` | Menu, quest parsing, activity run, cleanup. Grouped in `#region` blocks: paths, console UI, durations, quest data, detectable apps, activity host, run lifecycle, flows/menus, main |
+| `VERSION` | App version (`1.3.0`); copied to `app\VERSION` in release ZIPs, shown in the window title/banner and compared with the latest GitHub release |
+| `tools\AutoUpdate.ps1` | Release-only pre-launch updater (`app\AutoUpdate.ps1`); checks GitHub Releases, verifies and applies the small update ZIP before bundled pwsh starts |
 | `Your_Quests.json` | User-owned export snapshot |
 | `data\detectable.v2.json` | Slimmed copy of Discord's `applications/detectable`, ~1 h TTL. Windows entries keep their executables; others keep only id + name. Read through `ConvertFrom-JsonText`, which normalizes the nested array PowerShell 5.1 emits so cached lists load identically on 5.1 and 7 |
 | `data\quests.completed.json` | Local "hide from [1]" list (after a full run or manual mark) |
@@ -59,6 +61,20 @@ tests/               # smoke tests (repo only)
 | `Games\<Game>\<detectable-path>` | Renamed `mshta.exe` so Discord matches the exe path suffix and the renamed process owns a real GUI window (minimized, off taskbar/Alt+Tab) |
 
 First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests": [] }` placeholder if missing. It never overwrites a real export. All JSON state files are written atomically by `Save-Json` (temp file in the same folder, `File.Replace` on existing files with a move/copy fallback, temp file always cleaned up), so a crash can't leave a half-written state file.
+
+---
+
+## Auto-updates
+
+Starting with v1.3.0, release packages include `app\AutoUpdate.ps1` and `app\VERSION`; source checkouts do not. `Start Discord Games.cmd` runs the updater with Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) **before** starting the bundled `pwsh`, so no application executable or runtime DLL is locked while files are replaced. Installs from v1.2.0 or older have no pre-launch updater and need one manual download of v1.3.0.
+
+1. `AutoUpdate.ps1` reads the installed `app\VERSION`, queries `https://api.github.com/repos/Dysekt-AI/DiscordGames/releases/latest` with a `DiscordGames-AutoUpdate` User-Agent and compares semver. Offline, rate-limited or malformed API responses exit 0 silently so the current version starts normally.
+2. If the release tag is newer, it selects `DiscordGames-<version>-update-win-<arch>.zip` (small app/docs updater asset), falling back to the full `DiscordGames-<version>-win-<arch>.zip` when no update asset exists. Only HTTPS `github.com` asset URLs under `Dysekt-AI/DiscordGames/releases/download/` are accepted.
+3. The archive is downloaded to a unique temp folder; the GitHub asset `sha256:` digest is verified when present; ZIP entries with absolute, `..`, alternate-stream (`:`), or control-character paths are rejected; the staged `app\VERSION` must match the release tag and the staged `DiscordGames.ps1` / `AutoUpdate.ps1` must parse before any installed file is replaced.
+4. `Copy-ReleaseUpdate` copies `README.md` and all regular files under staged `app\`, **skipping** `data\`, `Games\`, `runtime\`, `Your_Quests.json*`, `quests.json` and `*.json.bak`. `VERSION` is written last, so an interrupted copy leaves the old version marker and retries next launch. On success the new app/updater is started immediately in the same launch.
+5. Auto-updates intentionally do not replace the bundled PowerShell runtime or the running launcher; fresh installs get the latest runtime from the full ZIP. Failures print a brief warning and continue with the installed version.
+
+Release packaging (`tools\Build-Release.ps1`) reads `VERSION` and writes both the full release ZIP and the lightweight update ZIP; attach both to the matching GitHub Release.
 
 ---
 
@@ -201,9 +217,9 @@ The main menu's quests lines show how many quests are ready and how old the expo
 - No Discord token in repo or runtime.
 - `Your_Quests.json` can contain account-linked progress — don't redistribute.
 - Runtime state is confined to `data\` / `Games\` (gitignored). `data\badge-retry.json` stores only game ids/names queued for retry (local, no account data).
-- Public network calls: Discord `applications/detectable` only.
+- Public network calls: Discord `applications/detectable` for game matching, and GitHub Releases (`api.github.com` / `github.com`) for update checks and public release downloads. No user data is sent with either call.
 
-Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Start Discord Games.cmd`, a short `README.md`, and `app\` with the script, this file and the portable PowerShell 7 runtime), or a private git clone. Source checkouts keep the script at the root; the launcher supports both layouts.
+Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Start Discord Games.cmd`, a short `README.md`, and `app\` with the script, updater, version, technical docs and the portable PowerShell 7 runtime; update asset omits runtime), or a private git clone. Source checkouts keep the script at the root; the launcher supports both layouts.
 
 ---
 
@@ -226,4 +242,4 @@ Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Star
 
 ## Testing
 
-`pwsh -NoProfile -File tests\Invoke-SmokeTests.ps1` (PowerShell 7), or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-SmokeTests.ps1` (Windows PowerShell 5.1). It copies the script to a temp folder and dot-sources it (dot-sourcing loads functions without running the menu), then checks parsing, JSON array flattening / cached detectable apps on both 5.1 and 7, the playable-quest filter, key mappings, HTA generation (including `SHOWINTASKBAR="no"`), badge tier/duration/bulk-parser/batch-picker/retry-first ordering/log-parser/state round-trips, atomic `Save-Json` replacement, a mocked prompt-free `-BadgeFarm` run (skip/failure continuation, post-completion bookkeeping isolation, deferred spoof history, retry cleanup, keep-awake on/off and failure warning/reset rules, final summary), start/stub failure cleanup, host-window warning, deferred completed/stopped reconciliation, badge session lock/external stop and unexpected-host-exit failure, subprocess CLI exit codes (`2` without creating `data\`/`Games\`, `1` on an empty detectable cache), and run reconciliation against a synthetic fixture. UI feel and real Discord detection are checked by hand.
+`pwsh -NoProfile -File tests\Invoke-SmokeTests.ps1` (PowerShell 7), or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-SmokeTests.ps1` (Windows PowerShell 5.1). It copies the script to a temp folder and dot-sources it (dot-sourcing loads functions without running the menu), then checks parsing, JSON array flattening / cached detectable apps on both 5.1 and 7, the playable-quest filter, key mappings, HTA generation (including `SHOWINTASKBAR="no"`), badge tier/duration/bulk-parser/batch-picker/retry-first ordering/log-parser/state round-trips, atomic `Save-Json` replacement, a mocked prompt-free `-BadgeFarm` run (skip/failure continuation, post-completion bookkeeping isolation, deferred spoof history, retry cleanup, keep-awake on/off and failure warning/reset rules, final summary), start/stub failure cleanup, host-window warning, deferred completed/stopped reconciliation, badge session lock/external stop and unexpected-host-exit failure, subprocess CLI exit codes (`2` without creating `data\`/`Games\`, `1` on an empty detectable cache), and run reconciliation against a synthetic fixture, auto-update version/asset/path/digest checks and a mocked archive apply that preserves user data/runtime, plus launch/update failure fallback. UI feel and real Discord detection are checked by hand.

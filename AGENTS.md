@@ -226,8 +226,10 @@ and Alt+Tab. The console is the only visible/controllable window; the page sizes
 
 ## Privacy / safety
 
-- No Discord token in repo or runtime. The only public network call is
-  `applications/detectable` for app matching.
+- Release packages from v1.3.0 onward include `app\AutoUpdate.ps1` + `app\VERSION`; `Start Discord Games.cmd` runs Windows PowerShell on the updater before bundled pwsh starts. Updates check GitHub `releases/latest`, verify SHA-256 when supplied, reject unsafe ZIP paths, confirm staged scripts parse and match the release version, preserve `Your_Quests.json*`, `data\`, `Games\`, `runtime\` and `*.json.bak`, and write `app\VERSION` last. Update failures fall through to the installed app. Source checkouts do not auto-update; installs older than v1.3.0 need one manual update.
+- No Discord token in repo or runtime. Public network calls are Discord
+  `applications/detectable` for app matching and GitHub Releases for update checks/downloads;
+  no user data is sent.
 - `Your_Quests.json` contains account-linked progress — never log, never commit,
   never include in zips for sharing.
 - Never modify `.gitignore` security-related entries to work around CI/build
@@ -276,8 +278,8 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 
 ## Git / commits
 
-- Tracked: `DiscordGames.ps1`, `Start Discord Games.cmd`, `README.md`, `HOW_IT_WORKS.md`,
-  `AGENTS.md`, `.gitignore`, `tests/`, `tools/`.
+- Tracked: `DiscordGames.ps1`, `Start Discord Games.cmd`, `VERSION`, `README.md`,
+  `HOW_IT_WORKS.md`, `AGENTS.md`, `.gitignore`, `tests/`, `tools/`.
 - Ignored: `Your_Quests.json`, `data/`, `Games/`, `*.lnk`, `*.zip`, OS junk.
 - Commit message style: short imperative summary, focus on why.
 - Do not push unless explicitly asked. Do not commit if there are no changes.
@@ -300,3 +302,4 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |
 | Header banner | `New-BannerRows`, `Write-ConsoleRow`, `Format-ConsoleHyperlink` |
+| Auto-update | `tools\AutoUpdate.ps1`: `ConvertTo-AppVersion`, `Get-InstalledAppVersion`, `Select-ReleaseUpdateAsset`, `Test-ArchiveHasSafePaths`, `Test-FileSha256`, `Test-PowerShellFileParses`, `Copy-ReleaseUpdate`, `Invoke-DiscordGamesUpdate`; `Start Discord Games.cmd` calls it before bundled pwsh |

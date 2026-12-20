@@ -32,6 +32,7 @@ function New-Key([ConsoleKey]$Key, [char]$Char = [char]0, [bool]$Ctrl = $false) 
 try {
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
   Copy-Item (Join-Path $repo 'DiscordGames.ps1') $tmp
+  Copy-Item (Join-Path $repo 'VERSION') $tmp
   Copy-Item (Join-Path $PSScriptRoot 'fixtures\quests.sample.json') (Join-Path $tmp 'Your_Quests.json')
   . (Join-Path $tmp 'DiscordGames.ps1')
 
@@ -1100,6 +1101,123 @@ try {
   $gapSkip = Wait-WithControls -Until (Get-Date).AddSeconds(10) -Mode Queue -SkipFloorUntil (Get-Date).AddSeconds(-1)
   Assert-Equal $gapSkip 'skip' 'skip after the floor ends the gap wait early'
   Clear-RunFlags
+
+  Write-Host 'Auto-update'
+  Assert-Equal $script:AppVersion ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim() 'app reads the release VERSION file'
+  . (Join-Path $repo 'tools\AutoUpdate.ps1')
+  Assert-Equal (ConvertTo-AppVersion 'v1.3.0').ToString() '1.3.0' 'update version parses a leading v'
+  Assert-True ((ConvertTo-AppVersion '1.4.0') -gt (ConvertTo-AppVersion '1.3.0')) 'newer release versions compare greater'
+  Assert-True ($null -eq (ConvertTo-AppVersion 'not-a-version')) 'invalid release tags are rejected'
+  $updateUrl = 'https://github.com/Dysekt-AI/DiscordGames/releases/download/v1.4.0/DiscordGames-1.4.0-update-win-x64.zip'
+  $fullUrl = 'https://github.com/Dysekt-AI/DiscordGames/releases/download/v1.4.0/DiscordGames-1.4.0-win-x64.zip'
+  Assert-True (Test-GitHubReleaseAssetUrl -Url $updateUrl) 'GitHub release asset URL is accepted'
+  Assert-True (-not (Test-GitHubReleaseAssetUrl -Url 'https://evil.example/DiscordGames-1.4.0-update-win-x64.zip')) 'non-GitHub asset host is rejected'
+  Assert-True (-not (Test-GitHubReleaseAssetUrl -Url 'http://github.com/Dysekt-AI/DiscordGames/releases/download/v1.4.0/x.zip')) 'non-HTTPS asset URL is rejected'
+  $releaseFree = [pscustomobject]@{
+    tag_name = 'v1.4.0'
+    assets = @(
+      [pscustomobject]@{ name = 'DiscordGames-1.4.0-win-x64.zip'; browser_download_url = $fullUrl }
+      [pscustomobject]@{ name = 'DiscordGames-1.4.0-update-win-x64.zip'; browser_download_url = $updateUrl }
+    )
+  }
+  $chosenAsset = Select-ReleaseUpdateAsset -Release $releaseFree -Architecture 'x64'
+  Assert-Equal $chosenAsset.name 'DiscordGames-1.4.0-update-win-x64.zip' 'lightweight update asset is preferred over the full ZIP'
+  $releaseFullOnly = [pscustomobject]@{
+    tag_name = 'v1.4.0'
+    assets = @([pscustomobject]@{ name = 'DiscordGames-1.4.0-win-x64.zip'; browser_download_url = $fullUrl })
+  }
+  $fallbackAsset = Select-ReleaseUpdateAsset -Release $releaseFullOnly -Architecture 'x64'
+  Assert-Equal $fallbackAsset.name 'DiscordGames-1.4.0-win-x64.zip' 'full ZIP is the fallback update asset'
+  $releaseWrongArch = [pscustomobject]@{
+    tag_name = 'v1.4.0'
+    assets = @([pscustomobject]@{ name = 'DiscordGames-1.4.0-update-win-arm64.zip'; browser_download_url = 'https://github.com/Dysekt-AI/DiscordGames/releases/download/v1.4.0/DiscordGames-1.4.0-update-win-arm64.zip' })
+  }
+  Assert-True ($null -eq (Select-ReleaseUpdateAsset -Release $releaseWrongArch -Architecture 'x64')) 'update asset selection matches the OS architecture'
+
+  $updPkg = Join-Path $tmp 'auto-update-package'
+  $updApp = Join-Path $updPkg 'app'
+  New-Item -ItemType Directory -Force -Path (Join-Path $updApp 'data'), (Join-Path $updApp 'Games\stub'), (Join-Path $updApp 'runtime\pwsh') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $updPkg 'README.md'), 'old readme')
+  [IO.File]::WriteAllText((Join-Path $updApp 'DiscordGames.ps1'), 'old script')
+  [IO.File]::WriteAllText((Join-Path $updApp 'AutoUpdate.ps1'), 'old updater')
+  [IO.File]::WriteAllText((Join-Path $updApp 'HOW_IT_WORKS.md'), 'old docs')
+  [IO.File]::WriteAllText((Join-Path $updApp 'VERSION'), '1.2.0')
+  [IO.File]::WriteAllText((Join-Path $updApp 'Your_Quests.json'), '{"quests":[{"id":"keep"}]}')
+  [IO.File]::WriteAllText((Join-Path $updApp 'Your_Quests.json.bak'), 'backup')
+  [IO.File]::WriteAllText((Join-Path $updApp 'data\badge-state.json'), '{"Count":24}')
+  [IO.File]::WriteAllText((Join-Path $updApp 'Games\stub\running.txt'), 'keep')
+  [IO.File]::WriteAllText((Join-Path $updApp 'runtime\pwsh\pwsh.exe'), 'existing runtime')
+
+  $updStage = Join-Path $tmp 'auto-update-stage'
+  New-Item -ItemType Directory -Force -Path (Join-Path $updStage 'app\data'), (Join-Path $updStage 'app\runtime\pwsh') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $updStage 'README.md'), 'new readme')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\DiscordGames.ps1'), 'new script')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\AutoUpdate.ps1'), 'new updater')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\HOW_IT_WORKS.md'), 'new docs')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\VERSION'), '1.4.0')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\Your_Quests.json'), '{"quests":[]}')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\data\badge-state.json'), '{"Count":0}')
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\runtime\pwsh\pwsh.exe'), 'new runtime')
+  $updZip = Join-Path $tmp 'auto-update-online.zip'
+  Compress-Archive -Path (Join-Path $updStage '*') -DestinationPath $updZip
+  Assert-True (Test-ArchiveHasSafePaths -ArchivePath $updZip) 'safe update archive paths pass validation'
+
+  $badZip = Join-Path $tmp 'auto-update-unsafe.zip'
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $badArchive = [IO.Compression.ZipFile]::Open($badZip, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    $badEntry = $badArchive.CreateEntry('../escape.txt')
+    $writer = New-Object IO.StreamWriter($badEntry.Open())
+    $writer.Write('x')
+    $writer.Dispose()
+  } finally { $badArchive.Dispose() }
+  Assert-True (-not (Test-ArchiveHasSafePaths -ArchivePath $badZip)) 'archive path traversal is rejected'
+
+  $updDigest = 'sha256:' + (Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash.ToLowerInvariant()
+  $mockRelease = [pscustomobject]@{
+    tag_name = 'v1.4.0'
+    assets = @([pscustomobject]@{ name = 'DiscordGames-1.4.0-update-win-x64.zip'; browser_download_url = $updateUrl; digest = $updDigest })
+  }
+  $script:autoUpdateDownloads = 0
+  $autoCopy = { param([string]$Url, [string]$OutFile) $script:autoUpdateDownloads++; Copy-Item -LiteralPath $updZip -Destination $OutFile -Force }
+  $updResult = Invoke-DiscordGamesUpdate -AppRoot $updApp -Release $mockRelease -Architecture 'x64' -DownloadAction $autoCopy -Quiet
+  Assert-Equal $updResult.Status 'updated' 'auto-update reports updated status'
+  Assert-Equal $updResult.From '1.2.0' 'auto-update reports the installed version'
+  Assert-Equal $updResult.To '1.4.0' 'auto-update reports the new version'
+  Assert-Equal (Get-InstalledAppVersion -AppRoot $updApp).ToString() '1.4.0' 'app VERSION is updated'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'DiscordGames.ps1'))) 'new script' 'app script is replaced'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'AutoUpdate.ps1'))) 'new updater' 'updater is replaced'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'HOW_IT_WORKS.md'))) 'new docs' 'docs are replaced'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updPkg 'README.md'))) 'new readme' 'release README is replaced'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'Your_Quests.json'))) '{"quests":[{"id":"keep"}]}' 'update preserves Your_Quests.json'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'Your_Quests.json.bak'))) 'backup' 'update preserves quest backups'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'data\badge-state.json'))) '{"Count":24}' 'update preserves data folder state'
+  Assert-True (Test-Path -LiteralPath (Join-Path $updApp 'Games\stub\running.txt')) 'update preserves Games folder files'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'runtime\pwsh\pwsh.exe'))) 'existing runtime' 'update preserves bundled runtime'
+  $updCurrent = Invoke-DiscordGamesUpdate -AppRoot $updApp -Release $mockRelease -Architecture 'x64' -DownloadAction $autoCopy -Quiet
+  Assert-Equal $updCurrent.Status 'current' 'same-version release needs no update'
+  Assert-Equal $script:autoUpdateDownloads 1 'up-to-date launch downloads nothing'
+  $badDigestRelease = [pscustomobject]@{
+    tag_name = 'v1.5.0'
+    assets = @([pscustomobject]@{ name = 'DiscordGames-1.5.0-update-win-x64.zip'; browser_download_url = $updateUrl; digest = ('sha256:' + ('0' * 64)) })
+  }
+  $updBadDigest = Invoke-DiscordGamesUpdate -AppRoot $updApp -Release $badDigestRelease -Architecture 'x64' -DownloadAction $autoCopy -Quiet
+  Assert-Equal $updBadDigest.Status 'failed' 'digest mismatch fails the update'
+  Assert-True ($updBadDigest.Error -match 'SHA-256') 'digest mismatch explains verification failure'
+  Assert-Equal (Get-InstalledAppVersion -AppRoot $updApp).ToString() '1.4.0' 'failed update leaves the old version installed'
+  Assert-True (Test-PowerShellFileParses -Path (Join-Path $updApp 'DiscordGames.ps1')) 'installed app script parses'
+  $badScript = Join-Path $tmp 'auto-update-invalid.ps1'
+  [IO.File]::WriteAllText($badScript, 'if (')
+  Assert-True (-not (Test-PowerShellFileParses -Path $badScript)) 'invalid PowerShell is rejected'
+  $versionMismatch = ''
+  try { $null = Copy-ReleaseUpdate -StageRoot $updStage -PackageRoot $updPkg -ExpectedVersion ([version]'1.5.0') } catch { $versionMismatch = $_.Exception.Message }
+  Assert-True ($versionMismatch -match 'does not match release') 'staged VERSION must match the release tag'
+  [IO.File]::WriteAllText((Join-Path $updStage 'app\DiscordGames.ps1'), 'if (')
+  $invalidStage = ''
+  try { $null = Copy-ReleaseUpdate -StageRoot $updStage -PackageRoot $updPkg -ExpectedVersion ([version]'1.4.0') } catch { $invalidStage = $_.Exception.Message }
+  Assert-True ($invalidStage -match 'invalid PowerShell') 'invalid staged scripts are rejected before copying'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $updApp 'DiscordGames.ps1'))) 'new script' 'rejected staged script leaves the installed app untouched'
 
   Write-Host 'CLI subprocess'
   $hostExe = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })

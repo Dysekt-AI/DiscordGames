@@ -7,6 +7,10 @@ Windows only. For the easiest setup, download a release ZIP, extract it, and
 double-click **`Start Discord Games.cmd`**. Release ZIPs include a portable PowerShell 7
 runtime, so users do not need to install PowerShell or Windows Terminal.
 
+Starting with v1.3.0, release packages check GitHub Releases on launch and update the app
+files automatically; your quests, `data\`, `Games\` and bundled runtime are kept. If
+offline, the current version launches normally. See **[Updates](#updates)**.
+
 For a smaller menu, run `"Start Discord Games.cmd" -Compact` from Command Prompt.
 It hides the banner, combines activity and quest status, and skips some routine notices
 and pauses. Export warnings and stop controls remain available. The main menu checks
@@ -156,6 +160,10 @@ experience** ON. Badge counts sync server-side (hours, sometimes 1–2 days).
 **Share this folder?**  
 Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone exports their own.
 
+**How do updates work?**
+
+Starting with v1.3.0, extracted release packages check GitHub Releases each time **`Start Discord Games.cmd`** runs. If a newer version exists, the small update package is downloaded and installed before the app starts, and the version appears in the window title/banner. Quest exports, `data\`, `Games\` and the bundled PowerShell runtime are preserved. If GitHub is unreachable or an update fails, the current version starts normally. Installs from v1.2.0 or older need one manual download of v1.3.0; later releases install automatically. Source checkouts do not auto-update — use `git pull`.
+
 **Using a source checkout?** (optional)
 
 ```powershell
@@ -187,12 +195,13 @@ Release downloads already include PowerShell 7 and do not need this step.
 |----------------|-------------------------------------------|
 | `DiscordGames.ps1` | `Your_Quests.json` |
 | `Start Discord Games.cmd` | `data\` |
-| `runtime\pwsh\` (release ZIP only) | `Games\` |
+| `VERSION` | `Games\` |
+| `runtime\pwsh\` (release ZIP only) | |
 | `README.md` | |
 | `HOW_IT_WORKS.md` | |
 | `.gitignore` | |
 
-Release ZIPs expose only `Start Discord Games.cmd`, a short `README.md`, and `app\`. The script, runtime, technical docs, and generated user data live under `app\`. Source checkouts retain the script at the repository root.
+Release ZIPs expose only `Start Discord Games.cmd`, a short `README.md`, and `app\` (which includes `app\AutoUpdate.ps1` and `app\VERSION`). The script, runtime, technical docs, and generated user data live under `app\`. Source checkouts retain the script at the repository root.
 
 Runtime files stay in the application folder (nothing under AppData). They’re gitignored so personal data doesn’t get committed.
 
@@ -221,17 +230,33 @@ anything).
 
 More detail (activity detection, queues, file layout, CLI flags): **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**
 
+## Updates
+
+Release packages check `https://api.github.com/repos/Dysekt-AI/DiscordGames/releases/latest`
+on launch with Windows PowerShell before the bundled app starts. Newer versions download the
+small `DiscordGames-<version>-update-win-<arch>.zip` asset (or the full release ZIP as a
+fallback), replace app files and `README.md`, then open the new version immediately. Your
+`Your_Quests.json`, `data\`, `Games\`, `*.json.bak` backups and bundled runtime are never
+overwritten by an update. Offline launches and failed checks continue with the installed
+version. Auto-updates begin with v1.3.0: users on v1.2.0 or older must download v1.3.0 once,
+then later releases update automatically. Source checkouts are not auto-updated.
+
 ## Building a release ZIP
 
-Maintainers can create a user-ready package with the pinned portable PowerShell
-runtime:
+Maintainers bump `VERSION` and create the user-ready package with the pinned portable
+PowerShell runtime:
 
 ```powershell
 pwsh -NoProfile -File .\tools\Build-Release.ps1
 ```
 
-The package is written to `release\` and is ignored by Git. It contains no
-`Your_Quests.json`, user data, or runtime state.
+This writes a full package and a lightweight auto-update package to `release\` (ignored by
+Git):
+- `DiscordGames-<version>-win-<arch>.zip` — complete first-install package with runtime
+- `DiscordGames-<version>-update-win-<arch>.zip` — app/docs updater asset used on launch
+
+It contains no `Your_Quests.json`, user data, or runtime state. Attach both ZIPs to the
+matching GitHub Release (`v<version>`).
 
 ---
 

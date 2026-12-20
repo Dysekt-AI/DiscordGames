@@ -80,6 +80,11 @@ $ErrorActionPreference = 'Stop'
 
 # Always resolve from the script's own location (portable — never hardcode a user path).
 $scriptBase = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { (Get-Location).Path }
+$script:AppVersion = ''
+$appVersionFile = Join-Path $scriptBase 'VERSION'
+if (Test-Path -LiteralPath $appVersionFile -PathType Leaf) {
+  try { $script:AppVersion = ([IO.File]::ReadAllText($appVersionFile)).Trim() } catch {}
+}
 $DataRoot = Join-Path $scriptBase 'data'
 $DefaultGamesRoot = [string]::IsNullOrWhiteSpace($GamesRoot)
 if ($DefaultGamesRoot) { $GamesRoot = Join-Path $scriptBase 'Games' }
@@ -269,7 +274,8 @@ function New-BannerRows {
   # Fixed 40-col brand block. Built once at startup; hyperlinks never need re-measuring.
   $inner = 40
   $bar = '=' * $inner
-  $title = (' ' * [int][Math]::Floor(($inner - 13) / 2)) + 'Discord Games'
+  $titleText = if ($script:AppVersion) { "Discord Games v$($script:AppVersion)" } else { 'Discord Games' }
+  $title = (' ' * [int][Math]::Max(0, [Math]::Floor(($inner - $titleText.Length) / 2))) + $titleText
   $row1 = Format-CreditRow -LeftPlain 'By DysektAI' `
     -LeftRich ('By ' + (Format-ConsoleHyperlink -Url 'https://github.com/DysektAI' -Label 'DysektAI')) `
     -RightRich ('Thanks ' + (Format-ConsoleHyperlink -Url 'https://github.com/ErrorCZE' -Label 'Err0rCZE'))
@@ -3602,7 +3608,8 @@ if ($cliError) {
   exit 2
 }
 
-try { $Host.UI.RawUI.WindowTitle = 'Discord Games' } catch {}
+$windowTitle = if ($script:AppVersion) { "Discord Games v$($script:AppVersion)" } else { 'Discord Games' }
+try { $Host.UI.RawUI.WindowTitle = $windowTitle } catch {}
 Initialize-Workspace
 Ensure-ConsoleLayout
 if (-not $Compact) { $script:BannerRows = New-BannerRows }
