@@ -515,6 +515,23 @@ try {
   $html = Get-Content -LiteralPath $hta -Raw
   Assert-True ($html -match 'Skip game' -and $html -match 'Exit run') 'badge queue run has Skip game and Exit run buttons'
 
+  Write-Host 'Badge stop and exclusive session'
+  $lease = Open-BadgeSession
+  try {
+    Assert-Throws { Open-BadgeSession } 'second badge session cannot take the lock'
+    Assert-True (Request-BadgeStop) 'external stop signals the active badge runner'
+    Assert-Equal (Wait-WithControls -Until (Get-Date).AddMinutes(1) -Mode Queue -BadgeStopPath $lease.StopPath) 'stop' 'external stop interrupts a gap without a child process'
+  } finally {
+    $lease.Lock.Dispose()
+  }
+  Assert-True (-not (Request-BadgeStop)) 'an unlocked badge session is never signaled'
+  $nextLease = Open-BadgeSession
+  try {
+    Assert-True (-not (Test-Path -LiteralPath $nextLease.StopPath)) 'stale stop does not cancel the next badge run'
+  } finally {
+    $nextLease.Lock.Dispose()
+  }
+
   Write-Host 'Badge unattended flow'
   $flowFns = @('Test-ActivityBusy', 'Get-DetectableApps', 'Get-BadgeRunPicks', 'Start-Activity',
     'Wait-WithControls', 'Stop-Activity', 'Test-DiscordDetectedGame', 'Set-BadgeKeepAwake',
@@ -556,7 +573,7 @@ try {
     function Wait-WithControls {
       param($Record = $null, [datetime]$Until = [datetime]::MinValue, [string]$Mode = 'Detach',
         [datetime]$SkipFloorUntil = [datetime]::MinValue, [int]$TotalSeconds = 0, [switch]$ShowCountdown,
-        [string]$NextLabel = '', [string[]]$Footer = @())
+        [string]$NextLabel = '', [string]$BadgeStopPath = '', [string[]]$Footer = @())
       if (-not $Record) { $script:flowGaps++; return 'elapsed' }
       $script:flowWaits += [string]$Record.Game
       if ($script:flowResultMap.ContainsKey([string]$Record.Game)) { return $script:flowResultMap[[string]$Record.Game] }
@@ -572,7 +589,7 @@ try {
       return [pscustomobject]@{ Detected = $false; Game = $GameName; At = $null; Evidence = '' }
     }
 
-    $flowPicks = @(
+    $initialFlowPicks = @(
       [pscustomobject]@{ App = [pscustomobject]@{ id = '7001'; name = 'Done One' }; Exe = [pscustomobject]@{ name = 'win64/done1.exe' } }
       [pscustomobject]@{ App = [pscustomobject]@{ id = '7002'; name = 'Skip Game' }; Exe = [pscustomobject]@{ name = 'win64/skip.exe' } }
       [pscustomobject]@{ App = [pscustomobject]@{ id = '7003'; name = 'Fail Game' }; Exe = [pscustomobject]@{ name = 'win64/fail.exe' } }
@@ -582,7 +599,7 @@ try {
     $script:flowWaits = @(); $script:flowGaps = 0; $script:flowStops = 0
     $script:flowDetect = @(); $script:flowPaused = $false; $script:flowWant = -1
     $script:flowResultMap = @{ 'Skip Game' = 'skip' }
-    $script:flowPicks = $flowPicks
+    $script:flowPicks = $initialFlowPicks
     $flowOut = @(& { Invoke-BadgeFarmCli -CountText 'all' -DurationText '15m' } 6>&1)
     $summary = @($flowOut | Where-Object { $null -ne $_.PSObject.Properties['Completed'] } | Select-Object -First 1)
     $captured = @($flowOut | ForEach-Object { [string]$_ }) -join "`n"
@@ -607,7 +624,7 @@ try {
     $script:flowAwake = @(); $script:flowStarts = @(); $script:flowDefer = @()
     $script:flowWaits = @(); $script:flowGaps = 0; $script:flowStops = 0
     $script:flowDetect = @(); $script:flowPaused = $false
-    $script:flowPicks = @($flowPicks[0], $flowPicks[1])
+    $script:flowPicks = @($initialFlowPicks[0], $initialFlowPicks[1])
     $script:flowResultMap = @{ 'Done One' = 'stop' }
     $script:stopSummary = $null
     $null = & { $script:stopSummary = Invoke-BadgeFarmCli -CountText '2' -DurationText '15m' } 6>$null
@@ -618,6 +635,14 @@ try {
     Assert-Equal (@(Read-BadgeRuns).Count) 0 'stopped game is not logged as a badge run'
     Assert-Equal ($script:flowAwake -join ',') 'on,off' 'keep-awake is reset after a stopped run'
     Assert-True (-not $script:flowPaused) 'stopped CLI run does not pause'
+
+    $script:flowStarts = @()
+    $script:flowStops = 0
+    $script:flowPicks = @($initialFlowPicks[0], $initialFlowPicks[3])
+    $script:flowResultMap = @{ 'Done One' = 'stopped' }
+    $result = Invoke-BadgeFarmCli -CountText '2' -DurationText '15m' 6>$null
+    Assert-True ($result.Failed -eq 1 -and $result.Completed -eq 1 -and -not $result.Stopped) 'unexpected host exit counts as a failure, not a stop request'
+    Assert-Equal $script:flowStops 0 'an already exited host does not trigger a global process stop'
 
     $script:flowStarts = @()
     $bad = Invoke-BadgeFarmCli -CountText 'abc' -DurationText '15m' 6>$null

@@ -1531,13 +1531,20 @@ function Invoke-BadgeRunGames {
   }
   if ($Picks.Count -eq 0) { return $result }
 
-  Clear-RunFlags
   $sw = [Diagnostics.Stopwatch]::StartNew()
+  $session = $null
   $awakeSet = $false
   $consecutiveFailures = 0
   try {
-    try { [void](Set-BadgeKeepAwake -On $true); $awakeSet = $true } catch {}
+    $session = Open-BadgeSession
+    if (Test-ActivityBusy) { throw 'An activity is already running.' }
+    Clear-RunFlags
+    try { $awakeSet = Set-BadgeKeepAwake -On $true } catch {}
     for ($i = 0; $i -lt $Picks.Count; $i++) {
+      if ([IO.File]::Exists($session.StopPath)) {
+        $result.Stopped = $true
+        break
+      }
       $pick = $Picks[$i]
       $rec = $null
       try {
@@ -1560,7 +1567,7 @@ function Invoke-BadgeRunGames {
         Write-Host ('  Ends : {0}  ({1})' -f $until.ToString('HH:mm:ss'), (Format-SecondsShort $Seconds))
         Write-Host ('  {0}' -f (Get-BadgeStatusLine)) -ForegroundColor DarkGray
 
-        $waitResult = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $Seconds `
+        $waitResult = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $Seconds -BadgeStopPath $session.StopPath `
           -Footer @(
             '{S} skip this game  |  {Q} / {Esc} / {Left} / {B} stop run'
             'This console stays the only visible window; Discord must be open with data personalization ON'
@@ -1588,6 +1595,9 @@ function Invoke-BadgeRunGames {
           Clear-RunFlags
           $result.Skipped++
           Write-Warn2 ('Skipped {0} (no badge credit expected; stays queued for retry).' -f $rec.Game)
+        } elseif ($waitResult -eq 'stopped') {
+          $rec = $null # Wait-WithControls already reconciled the exited host.
+          throw 'Activity host exited before completing.'
         } else {
           [void](Stop-Activity -Quiet)
           $result.Stopped = $true
@@ -1599,7 +1609,7 @@ function Invoke-BadgeRunGames {
         $result.Failed++
         $result.Error = $err
         $consecutiveFailures++
-        try { [void](Stop-Activity -Quiet) } catch {}
+        if ($rec) { try { [void](Stop-Activity -Quiet) } catch {} }
         try { Clear-RunFlags } catch {}
         Write-Host ''
         Write-Err2 ('Game failed ({0}/{1}): {2}' -f ($i + 1), $Picks.Count, $pick.App.name)
@@ -1618,7 +1628,7 @@ function Invoke-BadgeRunGames {
         Write-Host ('  Next game starts in {0}...' -f (Format-SecondsShort $gap)) -ForegroundColor DarkGray
         $gapEnd = (Get-Date).AddSeconds($gap)
         $floor = (Get-Date).AddSeconds([Math]::Min(15, $gap))
-        $gapResult = Wait-WithControls -Until $gapEnd -Mode Queue -SkipFloorUntil $floor -ShowCountdown -NextLabel 'Next game' `
+        $gapResult = Wait-WithControls -Until $gapEnd -Mode Queue -SkipFloorUntil $floor -ShowCountdown -NextLabel 'Next game' -BadgeStopPath $session.StopPath `
           -Footer '{S} skip the wait (after 15 s)  |  {Q} / {Esc} / {Left} / {B} stop run'
         Clear-RunFlags
         if ($gapResult -eq 'stop') {
@@ -1631,11 +1641,14 @@ function Invoke-BadgeRunGames {
   } catch {
     $result.Error = "$_"
     $result.Stopped = $true
-    try { [void](Stop-Activity -Quiet) } catch {}
     Write-Host ''
     Write-Err2 ('Badge run error: {0}' -f $result.Error)
   } finally {
     if ($awakeSet) { try { [void](Set-BadgeKeepAwake -On $false) } catch {} }
+    if ($session) {
+      Remove-Item -LiteralPath $session.StopPath -Force -ErrorAction SilentlyContinue
+      $session.Lock.Dispose()
+    }
     $sw.Stop()
     $result.ElapsedSeconds = [int]$sw.Elapsed.TotalSeconds
   }
@@ -1708,6 +1721,51 @@ function Clear-RunFlags {
   foreach ($n in 'skip.flag', 'stop.flag', 'done.flag') {
     Remove-Item -LiteralPath (Get-RunPath $n) -Force -ErrorAction SilentlyContinue
   }
+}
+
+function Open-BadgeSession {
+  # Holding this file open prevents overlapping badge runners. Windows releases it even on crash.
+  [void][IO.Directory]::CreateDirectory($RunDir)
+  $lock = [IO.File]::Open((Get-RunPath 'badge.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+  try {
+    $id = [guid]::NewGuid().ToString('N')
+    $bytes = [Text.Encoding]::ASCII.GetBytes($id)
+    $lock.SetLength(0)
+    $lock.Write($bytes, 0, $bytes.Length)
+    $lock.Flush()
+    return [pscustomobject]@{ Lock = $lock; StopPath = (Get-RunPath "badge-stop-$id.flag") }
+  } catch {
+    $lock.Dispose()
+    throw
+  }
+}
+
+function Get-BadgeSessionId {
+  $path = Get-RunPath 'badge.lock'
+  if (-not [IO.File]::Exists($path)) { return }
+  # An unlocked file is stale. A sharing violation means a runner owns it.
+  try {
+    $probe = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+    $probe.Dispose()
+    return
+  } catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xffff) -ne 32) { throw }
+  }
+  $read = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+  try {
+    $reader = New-Object IO.StreamReader($read)
+    try { $id = $reader.ReadToEnd() } finally { $reader.Dispose() }
+  } finally { $read.Dispose() }
+  if ($id -notmatch '^[0-9a-f]{32}$') { throw 'Badge run is starting. Try stopping it again in a moment.' }
+  return $id
+}
+
+function Request-BadgeStop {
+  $id = Get-BadgeSessionId
+  if (-not $id) { return $false }
+  [IO.File]::WriteAllText((Get-RunPath "badge-stop-$id.flag"), '')
+  Write-Ok 'Badge run stop requested.'
+  return $true
 }
 
 function Resolve-SourceBinary {
@@ -2203,6 +2261,7 @@ function Start-Activity {
     [switch]$IsQueue,
     [switch]$DeferSpoofHistory
   )
+  if (-not $DeferSpoofHistory -and (Get-BadgeSessionId)) { throw 'Blocked: a badge run is already active.' }
   if (Test-ActivityBusy) { throw 'Blocked: an activity is already running. Stop it first, or wait until it finishes.' }
 
   $stub = New-ActivityExecutable -DetectablePath $Exe.name -GameName $App.name -AppId $App.id
@@ -2267,6 +2326,7 @@ function Wait-WithControls {
     [int]$TotalSeconds = 0,
     [switch]$ShowCountdown,
     [string]$NextLabel = 'Next quest',
+    [string]$BadgeStopPath = '',
     [string[]]$Footer = @()   # key-hint rows (Write-HintRow markup) drawn below the countdown
   )
   $unbounded = ($Until -eq [datetime]::MaxValue)
@@ -2291,6 +2351,7 @@ function Wait-WithControls {
       $now = Get-Date
 
       if ($Mode -eq 'Queue') {
+        if ($BadgeStopPath -and [IO.File]::Exists($BadgeStopPath)) { return 'stop' }
         $sig = Get-RunFlag
         if ($sig -eq 'stop') { return 'stop' }
         if ($sig -eq 'skip') {
@@ -3252,7 +3313,7 @@ function Invoke-InteractiveMenu {
       switch ([string]$choice) {
         '1' { Invoke-QuestPicker }
         '2' { Invoke-FreeActivity -FromMenu }
-        '3' { [void](Stop-Activity); Wait-ForUserContinue }
+        '3' { if (-not (Request-BadgeStop)) { [void](Stop-Activity) }; Wait-ForUserContinue }
         '4' { Show-QuestsHelp }
         '5' { Start-Process explorer.exe $scriptBase }
         '6' { Show-Credits }
@@ -3296,8 +3357,10 @@ Initialize-Workspace
 Ensure-ConsoleLayout
 if (-not $Compact) { $script:BannerRows = New-BannerRows }
 
-# Finish any run that ended while this tool was closed, then clear leftover stubs.
-Remove-StaleStubs
+if ($Stop -and (Request-BadgeStop)) { return }
+
+# Avoid touching a badge run's shared state between games or during launch.
+if (-not (Get-BadgeSessionId)) { Remove-StaleStubs }
 
 if ($Stop) {
   [void](Stop-Activity)

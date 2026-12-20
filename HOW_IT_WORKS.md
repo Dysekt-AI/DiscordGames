@@ -189,7 +189,7 @@ The main menu's quests lines show how many quests are ready and how old the expo
 .\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m
 ```
 
-`-BadgeFarm` accepts `-BadgeCount` (`all`/`*`/`0` = all unused, or 1–100000; default 3) and `-Duration` (15m–2h per game; default 15m). `-BadgeCount` without `-BadgeFarm`, and `-BadgeFarm` with `-Random` or `-Game`, are rejected. Also: `-GamesRoot`, `-QuestsFile`, `-Compact`.
+`-BadgeFarm` accepts `-BadgeCount` (`all`/`*`/`0` = all unused, or 1–100000; CLI default: all) and `-Duration` (15m–2h per game; default 15m). `-BadgeCount` without `-BadgeFarm`, and `-BadgeFarm` with `-Random` or `-Game`, are rejected. Also: `-GamesRoot`, `-QuestsFile`, `-Compact`.
 
 `-BadgeFarm` is prompt-free: it prints the plan, runs `Invoke-BadgeRunGames`, prints the same final summary, and exits with no key pause. Leave the console open; `Set-BadgeKeepAwake` blocks idle sleep for the run's duration. Progress persists in `data\badge-retry.json` / `data\spoofed-games.json`, so a stopped run resumes on the next call.
 

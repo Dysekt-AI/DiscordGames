@@ -136,6 +136,7 @@ Counts 24 → 25 do not change the tier; the next step from Explorer is Adventur
 For a single run use menu **[2]** → `@random` or `.\DiscordGames.ps1 -Random -Duration 15m`.
 For prompt-free farming from a terminal use `.\DiscordGames.ps1 -BadgeFarm` (all unused games,
 15m each) or `.\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m`.
+To stop the entire run from a second terminal, use `.\DiscordGames.ps1 -Stop`, including between games.
 Games already picked are tracked in `data\spoofed-games.json` — delete that file to reset the
 picker. Games already in Discord's log are skipped by **[7]**; replay a borderline short run by
 searching for that game in menu **[2]**.
