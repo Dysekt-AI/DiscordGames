@@ -7,6 +7,11 @@ Windows only. For the easiest setup, download a release ZIP, extract it, and
 double-click **`Start Discord Games.cmd`**. Release ZIPs include a portable PowerShell 7
 runtime, so users do not need to install PowerShell or Windows Terminal.
 
+For a smaller menu, run `"Start Discord Games.cmd" -Compact` from Command Prompt.
+It hides the banner, combines activity and quest status, and skips some routine notices
+and pauses. Export warnings and stop controls remain available. The main menu checks
+for changes every five seconds while idle and every second during an activity.
+
 For design / internals, see **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**.
 
 ---
