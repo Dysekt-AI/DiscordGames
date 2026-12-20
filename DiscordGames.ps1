@@ -47,7 +47,8 @@ param(
   [string]$Duration,
   [string]$GamesRoot,
   [string]$QuestsFile,
-  [switch]$Stop
+  [switch]$Stop,
+  [switch]$Compact
 )
 
 $ErrorActionPreference = 'Stop'
@@ -246,7 +247,7 @@ function Read-ConsoleKey {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
     while (-not [Console]::KeyAvailable) {
       if ([DateTime]::UtcNow -ge $deadline) { return $null }
-      Start-Sleep -Milliseconds 50
+      Start-Sleep -Milliseconds 100
     }
   }
   return [Console]::ReadKey($true)
@@ -340,7 +341,8 @@ function Select-FromMenuOptions {
     [switch]$AllowBack,
     [switch]$EscapeOnlyBack,   # back only on Esc (main menu: a stray Left/B must not exit)
     [switch]$MultiSelect,
-    [int]$RefreshMs = 0
+    [int]$RefreshMs = 0,
+    [scriptblock]$RefreshInterval
   )
 
   $getOptions = { if ($OptionsScript) { try { @(& $OptionsScript) } catch { @($Options) } } else { @($Options) } }
@@ -363,7 +365,7 @@ function Select-FromMenuOptions {
 
   try {
     while ($true) {
-      if ($OptionsScript) {
+      if ($OptionsScript -and $lastLayout) {
         # Keep the cursor on the same item when rows appear or disappear.
         $current = $opts[$idx].Value
         $fresh = @(& $getOptions)
@@ -380,9 +382,12 @@ function Select-FromMenuOptions {
 
       # Full clear only when the layout changes; otherwise rows are overwritten in place.
       $width = 0
-      try { $width = [Console]::WindowWidth } catch {}
-      $layout = '{0}|{1}|{2}' -f $width, $titleRows.Count, $opts.Count
-      if ($layout -ne $lastLayout) {
+      $height = 0
+      try { $width = [Console]::WindowWidth; $height = [Console]::WindowHeight } catch {}
+      $layout = '{0}|{1}|{2}|{3}' -f $width, $height, $titleRows.Count, $opts.Count
+      $redraw = $layout -ne $lastLayout
+      if ($redraw) {
+        $painted = @{}
         Clear-UiScreen
         try { [Console]::CursorVisible = $false } catch {}
         $lastLayout = $layout
@@ -391,7 +396,11 @@ function Select-FromMenuOptions {
       $y = 0
       foreach ($r in $titleRows) {
         $fg = if ($r.Color) { $r.Color } else { 'Gray' }
-        Write-ConsoleRow -Y $y -Text ([string]$r.Text) -Fg $fg
+        $signature = "$fg|$($r.Text)"
+        if ($painted[$y] -cne $signature) {
+          Write-ConsoleRow -Y $y -Text ([string]$r.Text) -Fg $fg
+          $painted[$y] = $signature
+        }
         $y++
       }
       for ($i = 0; $i -lt $opts.Count; $i++) {
@@ -400,19 +409,23 @@ function Select-FromMenuOptions {
         $box = if ($MultiSelect) { if ($checked[$i]) { '[x] ' } else { '[ ] ' } } else { '' }
         $keyPart = if ($o.Key) { '[{0}] ' -f $o.Key } else { '' }
         $line = ' {0} {1}{2}{3}' -f $marker, $box, $keyPart, $o.Label
-        if ($o.Enabled -eq $false) {
-          Write-ConsoleRow -Y $y -Text $line -Fg DarkGray
-        } elseif ($i -eq $idx) {
-          Write-ConsoleRow -Y $y -Text $line -Fg Black -Bg Cyan
-        } else {
-          $fg = if ($o.Color) { $o.Color } else { 'Gray' }
-          Write-ConsoleRow -Y $y -Text $line -Fg $fg
+        $bg = 'Black'
+        if ($o.Enabled -eq $false) { $fg = 'DarkGray' }
+        elseif ($i -eq $idx) { $fg = 'Black'; $bg = 'Cyan' }
+        elseif ($o.Color) { $fg = $o.Color }
+        else { $fg = 'Gray' }
+        $signature = "$fg|$bg|$line"
+        if ($painted[$y] -cne $signature) {
+          Write-ConsoleRow -Y $y -Text $line -Fg $fg -Bg $bg
+          $painted[$y] = $signature
         }
         $y++
       }
-      Write-ConsoleRow -Y $y -Text ''
-      Write-HintRow -Y ($y + 1) -Text $Footer
-
+      if ($redraw) {
+        Write-ConsoleRow -Y $y -Text ''
+        Write-HintRow -Y ($y + 1) -Text $Footer
+      }
+      if ($RefreshInterval) { $RefreshMs = & $RefreshInterval }
       $key = Read-ConsoleKey -TimeoutMs $RefreshMs
       if ($null -eq $key) { continue }
       $action = Get-MenuAction $key
@@ -862,15 +875,6 @@ function Get-Win32Executables($app) {
   @($app.executables) | Where-Object { $_ -and $_.os -eq 'win32' -and -not [string]::IsNullOrWhiteSpace($_.name) }
 }
 
-function Test-GameMatch($app, [string]$query) {
-  if ([string]::IsNullOrWhiteSpace($query)) { return $true }
-  $q = $query.Trim()
-  if ($app.name -like "*$q*" -or $app.id -eq $q) { return $true }
-  foreach ($a in @($app.aliases)) { if ($a -and ($a -like "*$q*")) { return $true } }
-  foreach ($e in (Get-Win32Executables $app)) { if ($e.name -like "*$q*") { return $true } }
-  return $false
-}
-
 function Get-DetectableApps {
   <#
     Discord's public detectable-apps list, memoized for the session and cached on disk
@@ -907,6 +911,8 @@ function Get-DetectableApps {
     }
   }
   if (-not $apps) { $apps = @(Get-Content -LiteralPath $cacheFile -Raw -Encoding UTF8 | ConvertFrom-Json) }
+  $script:SearchRows = $null
+  $script:SearchAt = $null
   $script:DetectableApps = $apps
   $script:DetectableAt = Get-Date
   return $apps
@@ -927,7 +933,22 @@ function Get-DetectableIndex {
 function Find-DetectableGames {
   # Windows-detectable games matching the query: exact name first, then by name.
   param([Parameter(Mandatory)][string]$Query)
-  $found = Get-DetectableApps | Where-Object { @(Get-Win32Executables $_).Count -gt 0 -and (Test-GameMatch $_ $Query) }
+  $apps = Get-DetectableApps
+  if ($script:SearchAt -ne $script:DetectableAt) {
+    $script:SearchRows = foreach ($app in $apps) {
+      $paths = foreach ($exe in $app.executables) {
+        if ($exe.os -eq 'win32' -and -not [string]::IsNullOrWhiteSpace($exe.name)) { $exe.name }
+      }
+      if ($paths) {
+        @{ App = $app; Terms = @($app.name) + @($app.aliases) + @($paths) }
+      }
+    }
+    $script:SearchAt = $script:DetectableAt
+  }
+  $q = $Query.Trim()
+  $found = foreach ($entry in $script:SearchRows) {
+    if ($entry.App.id -eq $q -or $entry.Terms -like "*$q*") { $entry.App }
+  }
   return @($found | Sort-Object @{ Expression = { if ($_.name -eq $Query) { 0 } else { 1 } } }, name)
 }
 
@@ -972,8 +993,8 @@ function Get-RunPath([string]$Name) { Join-Path $RunDir $Name }
 
 function Get-RunFlag {
   # 'stop' wins over 'skip'; $null when neither flag exists.
-  if (Test-Path -LiteralPath (Get-RunPath 'stop.flag')) { return 'stop' }
-  if (Test-Path -LiteralPath (Get-RunPath 'skip.flag')) { return 'skip' }
+  if ([IO.File]::Exists((Get-RunPath 'stop.flag'))) { return 'stop' }
+  if ([IO.File]::Exists((Get-RunPath 'skip.flag'))) { return 'skip' }
   return $null
 }
 
@@ -1241,6 +1262,14 @@ function Get-GamesRootProcesses {
   # Only processes running from a marked stub folder count; anything else under GamesRoot is
   # not ours.
   $prefix = [IO.Path]::GetFullPath($GamesRoot).TrimEnd('\') + '\'
+  # Avoid querying every Windows process when no managed directories exist.
+  try {
+    $marked = $false
+    foreach ($dir in [IO.Directory]::EnumerateDirectories($GamesRoot)) {
+      if (Test-StubFolder $dir) { $marked = $true; break }
+    }
+    if (-not $marked) { return }
+  } catch { } # Fall through to the normal ownership checks on enumeration errors.
   $owned = @{}
   return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     if (-not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) { return $false }
@@ -1517,6 +1546,8 @@ function Wait-WithControls {
     if ($row -ge 1) { for ($f = 0; $f -lt $Footer.Count; $f++) { Write-HintRow -Y ($row + 2 + $f) -Text $Footer[$f] } }
     else { $row = -1 }
   }
+  $watched = $null
+  $lastLeft = $null
   $prevCtrlC = $false
   $ctrlCArmed = $false
   try { $prevCtrlC = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $true; $ctrlCArmed = $true } catch {}
@@ -1535,7 +1566,8 @@ function Wait-WithControls {
       }
 
       if ($Record) {
-        if (-not (Get-Process -Id ([int]$Record.Pid) -ErrorAction SilentlyContinue)) { return (Complete-ActivityRun $Record) }
+        if (-not $watched) { $watched = Get-Process -Id ([int]$Record.Pid) -ErrorAction SilentlyContinue }
+        if (-not $watched -or $watched.HasExited) { return (Complete-ActivityRun $Record) }
         if (-not $unbounded -and $now -gt $Until.AddSeconds(3)) {
           Complete-ElapsedRun $Record
           return 'completed'
@@ -1556,6 +1588,8 @@ function Wait-WithControls {
         # MaxValue (open-ended) is centuries away and overflows [int], so only timed waits count down.
         $left = 0
         if (-not $unbounded) { $left = [int][Math]::Max(0, [Math]::Ceiling(($Until - $now).TotalSeconds)) }
+        if ($left -eq $lastLeft) { Start-Sleep -Milliseconds 250; continue }
+        $lastLeft = $left
         if ($unbounded) {
           $line = '  Running  ·  no time limit'
         } elseif ($Record) {
@@ -1570,6 +1604,7 @@ function Wait-WithControls {
       Start-Sleep -Milliseconds 250
     }
   } finally {
+    if ($watched) { $watched.Dispose() }
     if ($ctrlCArmed) { try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {} }
     if ($ShowCountdown) {
       # The hints are stale once the wait ends: clear them and continue under the countdown.
@@ -1621,7 +1656,7 @@ function Wait-SingleRun {
   Write-Host ''
   if ($result -eq 'detach') {
     Write-Ok 'Back to menu — activity keeps running.'
-    Start-Sleep -Milliseconds 600
+    if (-not $Compact) { Start-Sleep -Milliseconds 600 }
   } elseif ($result -eq 'completed') {
     if ($Record.QuestId) { Write-Ok 'Run finished. Check progress and claim in Discord; this quest is hidden locally.' } else { Write-Ok 'Done.' }
     Start-Sleep -Milliseconds 800
@@ -1879,7 +1914,7 @@ function Invoke-QuestPicker {
     if ($null -eq $hints) {
       $hints = @{}
       Write-Host ''
-      Write-Info "Checking Discord's detectable games list..."
+      if (-not $Compact) { Write-Info "Checking Discord's detectable games list..." }
       try {
         foreach ($q in $playable) {
           $problem = (Resolve-QuestLaunch -Quest $q).Problem
@@ -2012,7 +2047,7 @@ function Show-Credits {
     } catch {
       Write-Err2 "Could not open link: $_"
     }
-    Start-Sleep -Milliseconds 700
+    if (-not $Compact) { Start-Sleep -Milliseconds 700 }
   }
 }
 
@@ -2058,9 +2093,14 @@ function Invoke-InteractiveMenu {
     Show-QuestsHelp -Intro 'Welcome! Import your quests to get started.'
   }
 
+  # Options run first. Share their snapshot with the title and refresh timer.
+  $frame = @{ State = $null; Summary = $null }
   $titleScript = {
-    $a = Get-ActivityState
-    $q = Get-QuestsSummary
+    $a = $frame.State
+    $q = $frame.Summary
+    if ($Compact) {
+      return @("  $($a.StatusLine)  |  $($q.ReadyText)", [pscustomobject]@{ Text = $q.AgeText; Color = $q.AgeColor })
+    }
     $rows = @($script:BannerRows) + @(
       ''
       [pscustomobject]@{ Text = "  Status: $($a.StatusLine)"; Color = 'Green' }
@@ -2074,16 +2114,17 @@ function Invoke-InteractiveMenu {
   # A failed refresh must never empty the list: an empty menu returns $null, which means Exit.
   $optionsScript = {
     $due = $false
-    try { $due = [bool](Get-QuestsSummary).RefreshDue } catch {}
+    try { $frame.Summary = Get-QuestsSummary; $due = [bool]$frame.Summary.RefreshDue } catch {}
     $state = $null
     try { $state = Get-ActivityState } catch {}
+    $frame.State = $state
     Get-MainMenuOptions -State $state -RefreshDue:$due
   }
 
   while ($true) {
     $script:OrphanCheckAt = [datetime]::MinValue   # recheck right away after any action
     $choice = Select-FromMenuOptions -OptionsScript $optionsScript -TitleScript $titleScript -AllowBack -EscapeOnlyBack `
-      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{6} shortcut  |  {Esc} exit' -SelectedValue $selected -RefreshMs 1000
+      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{6} shortcut  |  {Esc} exit' -SelectedValue $selected -RefreshInterval { if ($frame.State.Running) { 1000 } else { 5000 } }
     if ($null -eq $choice) { $choice = '0' }   # Esc = Exit
     $selected = [string]$choice
 
@@ -2134,7 +2175,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 try { $Host.UI.RawUI.WindowTitle = 'Discord Games' } catch {}
 Initialize-Workspace
 Ensure-ConsoleLayout
-$script:BannerRows = New-BannerRows
+if (-not $Compact) { $script:BannerRows = New-BannerRows }
 
 # Finish any run that ended while this tool was closed, then clear leftover stubs.
 Remove-StaleStubs

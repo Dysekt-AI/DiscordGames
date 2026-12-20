@@ -55,10 +55,12 @@ try {
   )
   Assert-Equal (Get-PreferredExecutable $exes).name 'win64/gameclient-win64-shipping.exe' 'shipping exe beats launcher'
   $app = [pscustomobject]@{ id = '42'; name = 'Delta Force'; aliases = @('DF'); executables = $exes }
-  Assert-True (Test-GameMatch $app 'delta') 'match by name'
-  Assert-True (Test-GameMatch $app 'DF') 'match by alias'
-  Assert-True (Test-GameMatch $app 'shipping') 'match by exe fragment'
-  Assert-True (-not (Test-GameMatch $app 'zzz')) 'no match'
+  $script:DetectableApps = @($app)
+  $script:DetectableAt = (Get-Date).AddMinutes(-1)
+  Assert-True ([bool](Find-DetectableGames 'delta')) 'match by name'
+  Assert-True ([bool](Find-DetectableGames 'DF')) 'match by alias'
+  Assert-True ([bool](Find-DetectableGames 'shipping')) 'match by exe fragment'
+  Assert-True (-not (Find-DetectableGames 'zzz')) 'no match'
 
   Write-Host 'Quests export'
   Assert-Equal @(Read-QuestsExport -Raw '{"quests":[]}').Count 0 'empty quests array is not usable'
@@ -85,6 +87,12 @@ try {
     [pscustomobject]@{ id = '2003'; name = 'Same Name'; aliases = @(); executables = @([pscustomobject]@{ name = 'same.exe'; os = 'win32'; is_launcher = $false }) }
   )
   $script:DetectableAt = Get-Date
+  Assert-Equal (Find-DetectableGames 'win.exe').id '2001' 'indexed executable match'
+  Assert-Equal @(Find-DetectableGames 'Future').Count 0 'exclude unsupported apps'
+  Assert-Equal (Find-DetectableGames '2003').name 'Same Name' 'indexed id match'
+  $script:DetectableApps[0].aliases = @('NewAlias')
+  $script:DetectableAt = $script:DetectableAt.AddSeconds(1)
+  Assert-Equal (Find-DetectableGames 'newalias').id '2001' 'refresh cached aliases'
   $row = ConvertTo-QuestRow -Quest ([pscustomobject]@{ id = 'qa'; config = [pscustomobject]@{
     application = [pscustomobject]@{ id = '9999'; name = 'X' }
     task_config_v2 = [pscustomobject]@{ tasks = [pscustomobject]@{ PLAY_ON_DESKTOP = [pscustomobject]@{ type = 'PLAY_ON_DESKTOP'; target = 60; applications = @([pscustomobject]@{ id = '2002' }, [pscustomobject]@{ id = '2001' }) } } } } })
@@ -190,6 +198,26 @@ try {
   }
 
   Write-Host 'Main menu'
+  & {
+    $Compact = $true
+    $counts = @{ State = 0; Summary = 0; Writes = 0; First = 0 }
+    function Test-QuestsExportReady { $true }
+    function Test-StopAvailable { $false }
+    function Get-ActivityState { $counts.State++; @{ Running = $false; StatusLine = 'Idle' } }
+    function Get-QuestsSummary { $counts.Summary++; @{ ReadyText = 'Ready'; AgeText = 'Fresh' } }
+    function Write-ConsoleRow { $counts.Writes++ }
+    function Write-HintRow {}
+    function Read-ConsoleKey {
+      param($TimeoutMs)
+      Assert-Equal $TimeoutMs 5000 'idle refresh interval'
+      if (-not $counts.First) { $counts.First = $counts.Writes; return $null }
+      return $esc
+    }
+    Invoke-InteractiveMenu
+    Assert-Equal $counts.State 2 'one state read per frame'
+    Assert-Equal $counts.Summary 2 'one summary per frame'
+    Assert-Equal $counts.Writes $counts.First 'unchanged frame skips writes'
+  }
   $idle = [pscustomobject]@{ Running = $false; Record = $null; Remaining = $null }
   $script:OrphanCheckAt = [datetime]::MinValue
   $idleRows = @(Get-MainMenuOptions -State $idle)
