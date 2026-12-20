@@ -48,7 +48,7 @@ tests/               # smoke tests (repo only)
 |------|------|
 | `Start Discord Games.cmd` | Portable double-click entry; runs the pre-launch updater, then bundled PowerShell 7 in release ZIPs; installed PowerShell fallback; `-ExecutionPolicy Bypass` |
 | `DiscordGames.ps1` | Menu, quest parsing, activity run, cleanup. Grouped in `#region` blocks: paths, console UI, durations, quest data, detectable apps, activity host, run lifecycle, flows/menus, main |
-| `VERSION` | App version (`1.3.0`); copied to `app\VERSION` in release ZIPs, shown in the window title/banner and compared with the latest GitHub release |
+| `VERSION` | App version (`1.3.1`); copied to `app\VERSION` in release ZIPs, shown in the window title/banner and compared with the latest GitHub release |
 | `tools\AutoUpdate.ps1` | Release-only pre-launch updater (`app\AutoUpdate.ps1`); checks GitHub Releases, verifies and applies the small update ZIP before bundled pwsh starts |
 | `Your_Quests.json` | User-owned export snapshot |
 | `data\detectable.v2.json` | Slimmed copy of Discord's `applications/detectable`, ~1 h TTL. Windows entries keep their executables; others keep only id + name. Read through `ConvertFrom-JsonText`, which normalizes the nested array PowerShell 5.1 emits so cached lists load identically on 5.1 and 7 |
@@ -66,7 +66,7 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 
 ## Auto-updates
 
-Starting with v1.3.0, release packages include `app\AutoUpdate.ps1` and `app\VERSION`; source checkouts do not. `Start Discord Games.cmd` runs the updater with Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) in a scope with a clean `PSModulePath` **before** starting the bundled `pwsh`, so no application executable or runtime DLL is locked while files are replaced and PowerShell 7 modules from a parent terminal cannot break Windows PowerShell 5.1 autoloading. Installs from v1.2.0 or older have no pre-launch updater and need one manual download of v1.3.0.
+Starting with v1.3.1, release packages include `app\AutoUpdate.ps1` and `app\VERSION`; source checkouts do not. `Start Discord Games.cmd` runs the updater with Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) in a scope with a clean `PSModulePath` **before** starting the bundled `pwsh`, so no application executable or runtime DLL is locked while files are replaced and PowerShell 7 modules from a parent terminal cannot break Windows PowerShell 5.1 autoloading. Installs from v1.2.0 or older have no pre-launch updater and need one manual download of v1.3.1.
 
 1. `AutoUpdate.ps1` reads the installed `app\VERSION`, queries `https://api.github.com/repos/Dysekt-AI/DiscordGames/releases/latest` with a `DiscordGames-AutoUpdate` User-Agent and compares semver. Offline, rate-limited or malformed API responses exit 0 silently so the current version starts normally.
 2. If the release tag is newer, it selects `DiscordGames-<version>-update-win-<arch>.zip` (small app/docs updater asset), falling back to the full `DiscordGames-<version>-win-<arch>.zip` when no update asset exists. Only HTTPS `github.com` asset URLs under `Dysekt-AI/DiscordGames/releases/download/` are accepted.

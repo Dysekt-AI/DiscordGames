@@ -12,10 +12,10 @@ main window, but keep it open until the queue finishes. Activity windows start
 minimized and restore to a compact 330×175 window; restore the activity window
 if Discord isn't counting.
 
-Release packages from v1.3.0 onward update themselves from GitHub Releases when
+Release packages from v1.3.1 onward update themselves from GitHub Releases when
 launched. Your quests, local data, games and bundled runtime stay untouched.
 Offline launches just start the installed version. Installs from v1.2.0 or older
-need one manual download of v1.3.0; later releases update automatically.
+need one manual download of v1.3.1; later releases update automatically.
 
 Runs include a 30-second safety buffer, with 30–60 seconds between games.
 A finished run does not verify Discord completion—check progress in Discord.

@@ -7,7 +7,7 @@ Windows only. For the easiest setup, download a release ZIP, extract it, and
 double-click **`Start Discord Games.cmd`**. Release ZIPs include a portable PowerShell 7
 runtime, so users do not need to install PowerShell or Windows Terminal.
 
-Starting with v1.3.0, release packages check GitHub Releases on launch and update the app
+Starting with v1.3.1, release packages check GitHub Releases on launch and update the app
 files automatically; your quests, `data\`, `Games\` and bundled runtime are kept. If
 offline, the current version launches normally. See **[Updates](#updates)**.
 
@@ -162,7 +162,7 @@ Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone 
 
 **How do updates work?**
 
-Starting with v1.3.0, extracted release packages check GitHub Releases each time **`Start Discord Games.cmd`** runs. If a newer version exists, the small update package is downloaded and installed before the app starts, and the version appears in the window title/banner. Quest exports, `data\`, `Games\` and the bundled PowerShell runtime are preserved. If GitHub is unreachable or an update fails, the current version starts normally. Installs from v1.2.0 or older need one manual download of v1.3.0; later releases install automatically. Source checkouts do not auto-update — use `git pull`.
+Starting with v1.3.1, extracted release packages check GitHub Releases each time **`Start Discord Games.cmd`** runs. If a newer version exists, the small update package is downloaded and installed before the app starts, and the version appears in the window title/banner. Quest exports, `data\`, `Games\` and the bundled PowerShell runtime are preserved. If GitHub is unreachable or an update fails, the current version starts normally. Installs from v1.2.0 or older need one manual download of v1.3.1; later releases install automatically. Source checkouts do not auto-update — use `git pull`.
 
 **Using a source checkout?** (optional)
 
@@ -238,7 +238,7 @@ small `DiscordGames-<version>-update-win-<arch>.zip` asset (or the full release 
 fallback), replace app files and `README.md`, then open the new version immediately. Your
 `Your_Quests.json`, `data\`, `Games\`, `*.json.bak` backups and bundled runtime are never
 overwritten by an update. Offline launches and failed checks continue with the installed
-version. Auto-updates begin with v1.3.0: users on v1.2.0 or older must download v1.3.0 once,
+version. Auto-updates begin with v1.3.1: users on v1.2.0 or older must download v1.3.1 once,
 then later releases update automatically. Source checkouts are not auto-updated.
 
 ## Building a release ZIP
