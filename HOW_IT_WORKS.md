@@ -51,8 +51,12 @@ tests/               # smoke tests (repo only)
 | `Your_Quests.json` | User-owned export snapshot |
 | `data\detectable.v2.json` | Slimmed copy of Discord's `applications/detectable`, ~1 h TTL. Windows entries keep their executables; others keep only id + name |
 | `data\quests.completed.json` | Local "hide from [1]" list (after a full run or manual mark) |
+| `data\spoofed-games.json` | Games spoofed at least once; random picks skip these (delete to reset) |
+| `data\badge-state.json` | Last Game Variety game count entered by the user (menu [7] > Set current badge count) |
+| `data\badge-runs.json` | Badge-run history: app id, name, start/end times, seconds, whether Discord's renderer log confirmed detection |
+| `data\badge-retry.json` | Games started by the badge farmer but not finished yet (skipped, stopped, failed, or interrupted); retried next run |
 | `data\.run\` | The one live run: `active.json` marker, `activity-host.hta`, `done/skip/stop.flag` |
-| `Games\<Game>\<detectable-path>` | Renamed `mshta.exe` so Discord matches the exe path suffix and the renamed process owns a real GUI window |
+| `Games\<Game>\<detectable-path>` | Renamed `mshta.exe` so Discord matches the exe path suffix and the renamed process owns a real GUI window (minimized, off taskbar/Alt+Tab) |
 
 First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests": [] }` placeholder if missing. It never overwrites a real export.
 
@@ -64,6 +68,7 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 2. Each Windows entry lists executable path **suffixes** (e.g. `win64/...shipping.exe`).
 3. The tool resolves a game (quest app name or free-text search), prefers shipping/client binaries over launchers / anti-cheat stubs (`Get-PreferredExecutable`), copies `mshta.exe` to `Games\<GameName>\<suffix>`, and launches it on `data\.run\activity-host.hta`.
 4. Each stub folder gets a `.discordgames-stub` marker. After any run ends, `Games\<GameName>\` is deleted (cheap to recreate) unless a process still uses it; marked leftovers are also cleared at startup when nothing is running. Folders without the marker are never deleted, reused, or scanned, so a custom `-GamesRoot` that holds real games is safe. One exception, in the default `Games\` folder only: a markerless folder from an older version is adopted (marked, then cleaned up) when the whole folder can be read and every file in it is a copy of `mshta.exe`, `powershell.exe` or `cmd.exe` (SHA-256 match). Empty folders and folders with any other file are left alone.
+5. The host is minimized off-screen and marked as a tool window (`SHOWINTASKBAR="no"` in the HTA plus `WS_EX_TOOLWINDOW`, clearing `WS_EX_APPWINDOW`, then `ShowWindow(h, 7)`); it stays out of the taskbar and Alt+Tab. The PowerShell console is the single visible window users watch, move to another monitor, or minimize. Discord still detects the renamed `mshta.exe` GUI process; the HTA's flag-file buttons remain only as a fallback/test surface.
 
 `mshta.exe` is the only host: a renamed `powershell.exe`/`cmd.exe` console loses foreground to Windows Terminal, so Discord never sees it. If `mshta.exe` is missing the tool stops with a clear error.
 
@@ -71,13 +76,48 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 
 **Concurrency:** only one activity at a time. The start gate (`Test-ActivityBusy`) checks the marker and scans for anything running from a marked stub folder under `Games\`.
 
+### Random unplayed game (`-Random` / `@random`)
+
+For the **Game Variety** profile badge, every distinct detectable game Discord observes counts once. `\DiscordGames.ps1 -Random -Duration 5m` — or typing `@random` in menu **[2]** — picks one random Windows-detectable game: numeric app id, safe relative exe path (`Test-SafeDetectablePath`), preferred exe is not a launcher, and not a common non-game entry. Picks skip:
+
+- every id/name in `data\spoofed-games.json` (written by `Start-Activity` after each launch; badge runs pass `-DeferSpoofHistory` and write it from the runner only when a game's full duration completes)
+- every app id/name in the quests export (`Your_Quests.json`), since those games are already associated with the account
+- app names of locally completed quests (`data\quests.completed.json`)
+
+Discord's own `/science` telemetry treats a detected game session shorter than 60 s as not played (`duration_tracked_ms >= 60000`), but **Game Variety badge credit** is only granted after roughly **10-15 minutes** of detected play per unique game (15 minutes is the safe target; shorter runs still detect and show *Playing*, yet often do not count). Profile badge numbers are synced server-side and can lag behind (commonly hours, sometimes 24-48 h). Discord also requires **User Settings > Data & Privacy > Use data to personalize my Discord experience** ON for Game Variety progress; when running a free activity shorter than 15 minutes, menu [2] offers to extend to 15m and the CLI prints a warning (`Test-BadgeDuration`, `$BadgeMinSeconds = 900`).
+
+Selection is pure (`Get-EligibleDetectableGames`, `Select-RandomDetectableGame -Apps -ExcludeIds -ExcludeNames`) so the smoke tests cover it without touching the real list. `Get-EligibleDetectableGames` scans the app list once; `Get-RandomDetectableGames -Count N` shuffles/sub-selects that eligible pool in one pass, so 100+ game batches are not O(N×K) rescans.
+
+### Game Variety badge farmer (menu [7])
+
+Discord counts unique games for the **Game Variety** profile badge (`Sampler 2`, `Dabbler 5`, `Enthusiast 10`, `Ranger 15`, `Explorer 20`, `Adventurer 30`, `Voyager 40`, `Maverick 60`, `Polymath 80`, `Universalist 100`). Menu **[7]** (`Invoke-BadgeFarm`) is a submenu:
+
+- **[1] Start badge run** (`Start-BadgeRun`): prompts game count (default 3, any count 1–100000 or `all` / `*` / `0` = every unused game via `ConvertTo-BadgeGameCount`) and minutes per game (`Read-BadgeMinutesPerGame` / `ConvertTo-BadgeDurationSeconds`: default 15, allowed 15m–2h; open-ended `0` is rejected). `Get-BadgeRunPicks -Apps -WantCount` chooses unused games; `WantCount 0` means all unused. Shows a `Confirm-MenuAction` summary (up to 15 game names plus “… and N more”, time estimate) then calls the shared runner `Invoke-BadgeRunGames`.
+- **[4] Farm all unused games (unattended overnight)** (`Start-BadgeFarmAll`): asks minutes per game only, confirms once with the full unused-game count and total-time estimate, then runs every unused game through `Invoke-BadgeRunGames`. At 15m per game plus 30–60 s gaps, 100 games take roughly 26.5 hours; rerunning resumes.
+- **Set current badge game count** (`Set-BadgeCount`): saves the number shown on the Discord profile to `data\badge-state.json` with `Save-BadgeState`; `Get-BadgeStatusLine` uses `Get-BadgeTier` to show current tier, next tier and how many games remain. The count is user-entered only (no Discord API/token access).
+- **Check Discord detection log** (`Show-BadgeDetectionLog`): read-only view of the last 30 days of games Discord detected (newest first, max 20) plus the last 5 saved badge runs and whether each was confirmed in the log.
+- **Detection log parsing**: `Get-DiscordLogPaths` checks `%APPDATA%\discord`, `discordcanary` and `discordptb` `logs\renderer_js.log`; `Read-DiscordGameLog` reads at most the last 8 MB per file with shared read access. `ConvertFrom-DiscordGameLog` is pure and parses only `[Clips] decider: handleRunningGamesChange` lines (`visibleGame=<name> newPrimaryKey=<exe key>` and `handleRunningGamesChange - starting session for <key> (id=...)`); `visibleGame=null` lines are skipped. Timestamps are Discord's local-time log stamps. No token, LevelDB, DPAPI or account store is touched.
+
+**Picker and resume semantics (`Get-BadgeRunPicks`, `data\badge-retry.json`):** picks scan once and exclude spoof history, the quests export, locally completed quests (`Get-SpoofExclusions`) and names already in Discord's detection log (`Get-DiscordDetectedGames -Days 3650`). Before starting a picked game the runner records it with `Add-BadgeRetry`; on a full-duration completion it calls `Add-BadgeRun`, `Add-SpoofHistory`, and `Remove-BadgeRetry`. Skipped, stopped, failed or abruptly interrupted games stay in `data\badge-retry.json`; retry entries exempt that game's id/name from the exclusion list so the next run retries them even though Discord logged a partial session. Only completed games are written to spoof history, so stopped/skipped games are not marked used.
+
+**Unattended runner (`Invoke-BadgeRunGames -Picks -Seconds`):** enables `Set-BadgeKeepAwake -On $true` (`SetThreadExecutionState` with `ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`) and always resets it in `finally`. Each game runs with `Start-Activity -DurationSeconds <secs> -IsQueue -DeferSpoofHistory` (the HTA buttons become **Skip game** / **Exit run** when `-QuestName` is empty) and `Wait-WithControls -Record -Mode Queue -ShowCountdown`.
+- `completed`: waits 1.5 s, calls `Test-DiscordDetectedGame` against Discord's log using the active marker's exe path/game/start time, records `Add-BadgeRun`, adds spoof history, removes the retry entry.
+- `skip` (`S`): stops the host, clears flags, counts skipped, leaves the game queued for retry.
+- `stop` (`Q` / `Esc` / `Left` / `B`): stops the host and ends the run; remaining games stay queued/eligible.
+- Per-game start/runtime errors: recorded as failed, the game stays queued, and the runner continues with the next game; it stops after 5 consecutive failures to avoid burning through the list.
+- Gaps are random 30–60 s with `S` ignored for the first 15 s so a stale flag can't zero the gap; `Q`/Esc/Left/B always stops. Final summary reports completed/skipped/failed counts, elapsed time, log-confirmed count, early-stop/resume notes, and an estimated new count/tier from the saved badge state. The console is the only visible control surface: keep it open (minimize or move it), sleep stays blocked while running, locking the PC is fine, and closing the console leaves only the current timed host finishing on its own.
+
+**CLI:** `-BadgeFarm` runs `Invoke-BadgeFarmCli` prompt-free and returns without `Wait-ForUserContinue`; optional `-BadgeCount` (`all` or 1–100000; 0 = all) and `-Duration` (15m–2h per game, default 15m). `-BadgeCount` without `-BadgeFarm` and `-BadgeFarm` combined with `-Random` or `-Game` are rejected before any network/run work.
+
+Discord-side requirements: **User Settings > Data & Privacy > Use data to personalize my Discord experience** ON, Activity Privacy game detection / sharing ON, and the Discord desktop app running while the stub runs. The renderer log proves detection only; badge credit still syncs server-side (hours to 1-2 days). Games already in the log are skipped by **[7]**; replay a borderline short run (e.g. a previous 5-minute session) by searching for its name in menu **[2]**.
+
 ---
 
 ## Run lifecycle
 
 There is no background timer process. State lives in `data\.run\` and is reconciled by whoever looks next.
 
-1. `Start-Activity` writes the HTA (end time as Unix epoch ms — IE8 can't parse ISO dates), launches the stub minimized, minimizes the **real** host window (`Hide-ActivityWindow`), and writes `active.json` (run id, PID, end time, quest).
+1. `Start-Activity` writes the HTA (end time as Unix epoch ms — IE8 can't parse ISO dates), launches the stub minimized, and minimizes the **real** host window without activating it (`Hide-ActivityWindow`: adds `WS_EX_TOOLWINDOW`, removes `WS_EX_APPWINDOW`, `ShowWindow(h, 7)`), then writes `active.json` (run id, PID, end time, quest). The hidden host has `SHOWINTASKBAR="no"`, so the console is the only visible window. `Start-Activity` records spoof history unless `-DeferSpoofHistory` is passed (badge runs add it only when a game completes).
 2. The HTA counts down. At zero it writes `done.flag` (containing the run id) and closes itself. Closing the window, **End activity**, Skip, Exit and Stop never write `done`.
 3. `Complete-ActivityRun` is the only writer of local completion. A run counts as completed when `done.flag` matches the run id. It then removes the stub, marker and flags.
 4. `Get-ActivityState` (cheap: marker + `Get-Process`, no process scan) runs on every menu tick and at startup. If the PID is dead it reconciles; if the process is still alive 3 s past its end time it records `done.flag` itself and stops it (`Complete-ElapsedRun`), so completion never depends on the page's JavaScript.
@@ -90,7 +130,7 @@ There is no background timer process. State lives in `data\.run\` and is reconci
 
 Marking complete only affects **local** menu hiding until the export is refreshed. Real progress remains Discord's responsibility.
 
-⚠️ Do not call `ShowWindow`/`SetWindowPos` on `Process.MainWindowHandle` for the host: it is a hidden helper window, and touching it freezes the page's timers. The page sizes itself with `resizeTo` (330×175) and `Hide-ActivityWindow` finds the real window by class name.
+⚠️ Do not call `ShowWindow`/`SetWindowPos` on `Process.MainWindowHandle` for the host: it is a hidden helper window, and touching it freezes the page's timers. The page sizes itself with `resizeTo` (330×175) and `Hide-ActivityWindow` finds the real window by class name, makes it a tool window and minimizes it without activating it. Never restore the host to taskbar/Alt+Tab; all controls remain in the console (`S` skip, `Q`/Esc/Left/B stop) and the host's internal buttons only write flag files.
 
 ---
 
@@ -110,14 +150,14 @@ Quest runs: `remaining_target + 30 s` (`Get-QuestRunSeconds`). Free activity acc
 
 Run → wait → local complete + stub cleanup → random **30–60 s** gap → next. Controls (during a quest and during gaps):
 
-| Action | Keyboard | Activity window |
-|--------|----------|-----------------|
+| Action | Keyboard (console) | Hidden host fallback |
+|--------|-------------------|----------------------|
 | Skip current quest | `S` | Skip quest |
 | Exit the queue | `Q` / `Esc` / `Left` / `B` | Exit queue |
 
-The window buttons write `skip.flag` / `stop.flag`; the queue loop polls them every 250 ms and checks them **before** the process-exit check (the buttons also close the window). During a gap, skip is ignored for the first 15 s so a stale flag can't zero the gap; stop always works. Closing the window in a queue counts as a skip.
+The window buttons write `skip.flag` / `stop.flag`; the queue loop polls them every 250 ms and checks them **before** the process-exit check (the buttons also close the window). During a gap, skip is ignored for the first 15 s so a stale flag can't zero the gap; stop always works. Closing the window in a queue counts as a skip. The host stays minimized, off the taskbar and out of Alt+Tab, so the console is the single visible window: minimize or move it to another monitor and keep it open.
 
-The queue is driven by the open PowerShell session — close it to cancel the queue. A single quest can **detach** (Enter / B / Esc): the activity keeps running and the menu shows its status.
+The queue is driven by the open PowerShell session. Closing/detaching detaches from it; closing the console stops scheduling later quests and lets the current timed host finish on its own (the next launch reconciles it). A single quest can **detach** (Enter / B / Esc): the activity keeps running in the background and the menu shows its status and countdown; menu [3] stops it.
 
 ---
 
@@ -126,11 +166,12 @@ The queue is driven by the open PowerShell session — close it to cancel the qu
 | Key | Behavior |
 |-----|----------|
 | **[1]** | Checklist of playable quests → Start (1 or queue) / Hide / Back |
-| **[2]** | Custom game activity |
+| **[2]** | Custom game activity (`@random` picks an unplayed game) |
 | **[3]** | Stop activity; dimmed and skipped by the cursor unless a run or an orphan from a marked stub folder is running (the orphan scan is rechecked every 10 s) |
 | **[4]** | Guided import / refresh from clipboard |
 | **[5]** | Open tool folder |
 | **[6]** | Credits |
+| **[7]** | Game Variety badge farmer: [1] random unused games (default 3, or `all`), [2] set profile badge count / tiers, [3] check Discord detection log, [4] farm all unused games unattended overnight |
 | **[0]** | Exit |
 
 Keyboard: arrows/WS, Enter, Space (checklist), A/N all/none, B/Esc/Left back, digits as shortcuts (`0` selects the option keyed 0, e.g. Exit). On the main menu only Esc exits.
@@ -143,9 +184,14 @@ The main menu's quests lines show how many quests are ready and how old the expo
 .\DiscordGames.ps1                          # menu
 .\DiscordGames.ps1 -Stop                    # stop activity
 .\DiscordGames.ps1 -Game "Name" -Duration 15m
+.\DiscordGames.ps1 -Random -Duration 15m     # random unplayed detectable game (badge-safe 15m)
+.\DiscordGames.ps1 -BadgeFarm                # unattended: all unused games, 15m each, no prompts
+.\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m
 ```
 
-Also: `-GamesRoot`, `-QuestsFile`.
+`-BadgeFarm` accepts `-BadgeCount` (`all`/`*`/`0` = all unused, or 1–100000; default 3) and `-Duration` (15m–2h per game; default 15m). `-BadgeCount` without `-BadgeFarm`, and `-BadgeFarm` with `-Random` or `-Game`, are rejected. Also: `-GamesRoot`, `-QuestsFile`, `-Compact`.
+
+`-BadgeFarm` is prompt-free: it prints the plan, runs `Invoke-BadgeRunGames`, prints the same final summary, and exits with no key pause. Leave the console open; `Set-BadgeKeepAwake` blocks idle sleep for the run's duration. Progress persists in `data\badge-retry.json` / `data\spoofed-games.json`, so a stopped run resumes on the next call.
 
 ---
 
@@ -153,7 +199,7 @@ Also: `-GamesRoot`, `-QuestsFile`.
 
 - No Discord token in repo or runtime.
 - `Your_Quests.json` can contain account-linked progress — don't redistribute.
-- Runtime is confined to `data\` / `Games\` (gitignored).
+- Runtime state is confined to `data\` / `Games\` (gitignored). `data\badge-retry.json` stores only game ids/names queued for retry (local, no account data).
 - Public network calls: Discord `applications/detectable` only.
 
 Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Start Discord Games.cmd`, a short `README.md`, and `app\` with the script, this file and the portable PowerShell 7 runtime), or a private git clone. Source checkouts keep the script at the root; the launcher supports both layouts.
@@ -167,9 +213,15 @@ Recommended share: a release ZIP built by `tools\Build-Release.ps1` (root: `Star
 | Empty [1] | Not enrolled; export stale; local completed store; no PLAY desktop tasks |
 | Immediate host exit | Detectable path wrong; `mshta.exe` blocked; host file path issues |
 | Status never appears | Activity Privacy off; Discord not restarted; non-matching exe suffix |
-| Queue stuck mid | User closed the main window; the activity ends on its own |
+| Badge count doesn't move | Data & Privacy personalization off; runs shorter than ~15m; game already counted; server sync lag (hours to 1-2 days) |
+| [7] says no unused games left | Every eligible game is in spoof history/quests/log; delete `data\spoofed-games.json` to reset the picker or search a game in [2]; `data\badge-retry.json` entries are retried first |
+| Badge run stopped after failures | 5 consecutive starts failed (missing `mshta.exe`, bad cache, blocked host); games remain in `data\badge-retry.json` and retry next run |
+| Overnight run ended early / PC slept | Console was closed or sleep wasn't blocked; keep this console open (minimize/move is fine) — keep-awake blocks idle sleep during a badge run; rerun [7] → [4] or `-BadgeFarm` to resume from retry/history |
+| No activity window on taskbar/Alt+Tab | Intended single-window design: the hidden host stays minimized and off-taskbar; watch this console for countdown/status and use its keys |
+| Badge log says not seen in log | Discord desktop wasn't running during the run, or its `renderer_js.log` is in another channel; check **[7] > Check Discord detection log** |
+| Queue stuck mid | User closed the console; the current activity finishes on its own |
 | Leftover `Games\` folder | Marked stubs are cleared automatically at next start; by hand, delete only folders with `.discordgames-stub` |
 
 ## Testing
 
-`pwsh -NoProfile -File tests\Invoke-SmokeTests.ps1` (PowerShell 7), or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-SmokeTests.ps1` (Windows PowerShell 5.1). It copies the script to a temp folder and dot-sources it (dot-sourcing loads functions without running the menu), then checks parsing, the playable-quest filter, key mappings, HTA generation and run reconciliation against a synthetic fixture. UI feel and real Discord detection are checked by hand.
+`pwsh -NoProfile -File tests\Invoke-SmokeTests.ps1` (PowerShell 7), or `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-SmokeTests.ps1` (Windows PowerShell 5.1). It copies the script to a temp folder and dot-sources it (dot-sourcing loads functions without running the menu), then checks parsing, the playable-quest filter, key mappings, HTA generation (including `SHOWINTASKBAR="no"`), badge tier/duration/bulk-parser/batch-picker/retry-queue/log-parser/state round-trips, a mocked prompt-free `-BadgeFarm` run (skip/failure continuation, deferred spoof history, retry cleanup, keep-awake on/off, final summary), and run reconciliation against a synthetic fixture. UI feel and real Discord detection are checked by hand.

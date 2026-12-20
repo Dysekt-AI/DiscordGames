@@ -15,10 +15,18 @@
     [3] Stop current activity (listed only while something is running)
     [4] Import / refresh Your_Quests.json from the clipboard
     [5] Open tool folder   [6] Credits   [0] Exit
+    [7] Game Variety badge farmer (random unused or all unused, 15m+ each)
 
   CLI:
     -Game / -Duration  start a free activity (prompts for whatever is missing)
+    -Random            start a random Windows-detectable game not spoofed before
+    -BadgeFarm         unattended Game Variety farmer (all unused games, or -BadgeCount N)
     -Stop              stop the running activity
+
+  Badge note:
+    Discord's Game Variety badge counts a unique detected game only after roughly
+    10-15 minutes of play, and only with "Use data to personalize my Discord
+    experience" ON (Data & Privacy). Badge counts sync server-side (hours to 1-2 days).
 
 .EXAMPLE
   .\DiscordGames.ps1
@@ -26,6 +34,13 @@
 
 .EXAMPLE
   .\DiscordGames.ps1 -Game "Delta Force" -Duration 15m
+
+.EXAMPLE
+  .\DiscordGames.ps1 -Random -Duration 15m
+
+.EXAMPLE
+  .\DiscordGames.ps1 -BadgeFarm
+  .\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m
 
 .EXAMPLE
   .\DiscordGames.ps1 -Stop
@@ -47,6 +62,9 @@ param(
   [string]$Duration,
   [string]$GamesRoot,
   [string]$QuestsFile,
+  [switch]$Random,
+  [switch]$BadgeFarm,
+  [string]$BadgeCount,
   [switch]$Stop,
   [switch]$Compact
 )
@@ -67,6 +85,28 @@ $QuestsFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 
 # Locally finished PLAY quests (the export stays stale until re-imported from Discord).
 $QuestsCompletedFile = Join-Path $DataRoot 'quests.completed.json'
+# Games already spoofed at least once (random picks skip them; delete the file to reset).
+$SpoofHistoryFile = Join-Path $DataRoot 'spoofed-games.json'
+# Game Variety badge: last known count entered by the user, and the badge-run history.
+$BadgeStateFile = Join-Path $DataRoot 'badge-state.json'
+$BadgeRunsFile = Join-Path $DataRoot 'badge-runs.json'
+# Games started by the badge farmer but not completed yet (retried next run even if Discord logged them).
+$BadgeRetryFile = Join-Path $DataRoot 'badge-retry.json'
+# Discord registers a unique game for Game Variety only after ~10-15 min of detected play.
+$script:BadgeMinSeconds = 900
+# Game Variety badge tiers (name at the count threshold).
+$script:BadgeTiers = @(
+  [pscustomobject]@{ Count = 2;   Name = 'Sampler' }
+  [pscustomobject]@{ Count = 5;   Name = 'Dabbler' }
+  [pscustomobject]@{ Count = 10;  Name = 'Enthusiast' }
+  [pscustomobject]@{ Count = 15;  Name = 'Ranger' }
+  [pscustomobject]@{ Count = 20;  Name = 'Explorer' }
+  [pscustomobject]@{ Count = 30;  Name = 'Adventurer' }
+  [pscustomobject]@{ Count = 40;  Name = 'Voyager' }
+  [pscustomobject]@{ Count = 60;  Name = 'Maverick' }
+  [pscustomobject]@{ Count = 80;  Name = 'Polymath' }
+  [pscustomobject]@{ Count = 100; Name = 'Universalist' }
+)
 # Per-run state: active.json marker, the HTA host, and skip/stop/done flag files.
 $RunDir = Join-Path $DataRoot '.run'
 # Marks a Games\<Game>\ folder as a stub this tool created. Cleanup and the process scan only
@@ -971,6 +1011,672 @@ function Get-PreferredExecutable($executables) {
   $ranked | Sort-Object Score -Descending | Select-Object -First 1 -ExpandProperty Exe
 }
 
+function Test-SafeDetectablePath {
+  # True when a detectable exe suffix can be created as Games\<Game>\<path> on Windows:
+  # relative, .exe leaf, no characters or segments Windows refuses.
+  param([string]$Path)
+  if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+  if ($Path -match '[<>:"|?*\x00-\x1F]') { return $false }
+  $rel = ($Path -replace '/', '\').TrimStart('\')
+  if ([string]::IsNullOrWhiteSpace($rel) -or $rel -notmatch '\.exe$') { return $false }
+  foreach ($seg in $rel.Split('\')) {
+    if ($seg -eq '' -or $seg -eq '.' -or $seg -eq '..') { return $false }
+    if ($seg -match '[ .]$') { return $false }
+  }
+  return $true
+}
+
+function Get-SafeWin32Executables($app) {
+  @(Get-Win32Executables $app | Where-Object { Test-SafeDetectablePath ([string]$_.name) })
+}
+
+# Common non-game entries in Discord's detectable list that could never be a new 'game played'.
+$script:NonGameAppNames = @(
+  'discord', 'steam', 'zoom', 'brave', 'google chrome', 'microsoft edge', 'mozilla firefox',
+  'spotify', 'visual studio code', 'twitch', 'slack', 'telegram', 'opera', 'vlc media player',
+  'obs studio', 'epic games launcher', 'ea app', 'ubisoft connect', 'battle.net', 'gog galaxy',
+  'skype', 'wechat', 'qbittorrent', 'winrar', '7-zip', 'notepad++', 'microsoft word', 'microsoft excel'
+)
+$script:NonGameExecutables = @(
+  'discord.exe', 'steam.exe', 'chrome.exe', 'msedge.exe', 'firefox.exe', 'spotify.exe', 'code.exe',
+  'explorer.exe', 'zoom.exe', 'slack.exe', 'telegram.exe', 'vlc.exe', 'obs64.exe', 'epicgameslauncher.exe',
+  'eadesktop.exe', 'upc.exe', 'battle.net.exe', 'galaxyclient.exe', 'skype.exe', 'wechat.exe',
+  'qbittorrent.exe', 'winrar.exe', '7zfm.exe', 'notepad++.exe'
+)
+
+function Read-SpoofHistory {
+  if (-not (Test-Path -LiteralPath $SpoofHistoryFile)) { return @() }
+  try {
+    $d = Get-Content -LiteralPath $SpoofHistoryFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    return @($d.games | Where-Object { $_ -and $_.id })
+  } catch { return @() }
+}
+
+function Add-SpoofHistory {
+  # Best-effort: remember that a game was spoofed so random picks skip it next time.
+  param([string]$AppId, [string]$Name = '', [string]$Exe = '', [string]$RunId = '')
+  if ([string]::IsNullOrWhiteSpace($AppId)) { return $false }
+  try {
+    $list = @(Read-SpoofHistory)
+    if (@($list | Where-Object { [string]$_.id -eq $AppId }).Count -gt 0) { return $false }
+    $list += [pscustomobject]@{
+      id = $AppId; name = $Name; exe = $Exe; run_id = $RunId; at = (Get-Date).ToString('o')
+    }
+    $store = [pscustomobject]@{ updated_at = (Get-Date).ToString('o'); games = $list }
+    for ($try = 0; $try -lt 2; $try++) {
+      try { Save-Json -Path $SpoofHistoryFile -Object $store; return $true } catch { Start-Sleep -Milliseconds 200 }
+    }
+  } catch {}
+  return $false
+}
+
+function Get-SpoofExclusions {
+  # What a random pick must skip: games spoofed before, every app id/name in the quests
+  # export (the user already has those games), and locally completed quest app names.
+  $ids = New-Object System.Collections.Generic.List[string]
+  $names = New-Object System.Collections.Generic.List[string]
+  foreach ($g in @(Read-SpoofHistory)) {
+    $id = [string]$g.id
+    if ($id) { $ids.Add($id) }
+    if ($g.name) { $names.Add(([string]$g.name).ToLowerInvariant()) }
+  }
+  foreach ($q in @(Read-QuestsExport -Path $QuestsFile)) {
+    try {
+      $row = ConvertTo-QuestRow -Quest $q
+      if ($row) {
+        foreach ($id in @($row.AppIds)) { if ($id) { $ids.Add([string]$id) } }
+        if ($row.App) { $names.Add(([string]$row.App).ToLowerInvariant()) }
+      }
+    } catch {}
+  }
+  foreach ($c in @(Read-CompletedQuests)) {
+    if ($c.app) { $names.Add(([string]$c.app).ToLowerInvariant()) }
+  }
+  [pscustomobject]@{ Ids = @($ids | Sort-Object -Unique); Names = @($names | Sort-Object -Unique) }
+}
+
+function Get-EligibleDetectableGames {
+  # One scan: candidates outside ExcludeIds / ExcludeNames with a numeric id, safe relative
+  # exe path, and a non-launcher preferred exe that is not a common non-game entry.
+  param(
+    [object[]]$Apps = @(),
+    [string[]]$ExcludeIds = @(),
+    [string[]]$ExcludeNames = @()
+  )
+  $skipIds = @{}
+  foreach ($id in $ExcludeIds) { if ($id) { $skipIds[[string]$id] = $true } }
+  $skipNames = @{}
+  foreach ($n in $ExcludeNames) { if ($n) { $skipNames[([string]$n).ToLowerInvariant()] = $true } }
+  $picks = New-Object System.Collections.Generic.List[object]
+  $seen = @{}
+  foreach ($app in @($Apps)) {
+    if ($null -eq $app) { continue }
+    $id = [string]$app.id
+    $name = ([string]$app.name).Trim()
+    if ($id -notmatch '^\d+$' -or [string]::IsNullOrWhiteSpace($name)) { continue }
+    if ($skipIds.ContainsKey($id) -or $skipNames.ContainsKey($name.ToLowerInvariant())) { continue }
+    if ($script:NonGameAppNames -contains $name.ToLowerInvariant()) { continue }
+    if ($seen.ContainsKey($id)) { continue }
+    $exes = @(Get-SafeWin32Executables $app)
+    if ($exes.Count -eq 0) { continue }
+    $exe = Get-PreferredExecutable $exes
+    if ($null -eq $exe -or $exe.is_launcher) { continue }
+    $leaf = [IO.Path]::GetFileName((([string]$exe.name) -replace '/', '\')).ToLowerInvariant()
+    if ($script:NonGameExecutables -contains $leaf) { continue }
+    $seen[$id] = $true
+    $picks.Add([pscustomobject]@{ App = $app; Exe = $exe })
+  }
+  return @($picks.ToArray())
+}
+
+function Select-RandomDetectableGame {
+  # Pure picker: one random eligible game or $null.
+  param(
+    [object[]]$Apps = @(),
+    [string[]]$ExcludeIds = @(),
+    [string[]]$ExcludeNames = @()
+  )
+  $eligible = @(Get-EligibleDetectableGames -Apps $Apps -ExcludeIds $ExcludeIds -ExcludeNames $ExcludeNames)
+  if ($eligible.Count -eq 0) { return $null }
+  return ($eligible | Get-Random)
+}
+
+function Get-RandomDetectableGame {
+  # A random game the user has not spoofed yet and does not have in their quests export.
+  $ex = Get-SpoofExclusions
+  return (Select-RandomDetectableGame -Apps @(Get-DetectableApps) -ExcludeIds $ex.Ids -ExcludeNames $ex.Names)
+}
+
+#endregion
+
+#region Badge progress
+
+function Get-BadgeTier {
+  # Map a Game Variety game count to the tier reached and the next tier.
+  # Tiers: Sampler 2, Dabbler 5, Enthusiast 10, Ranger 15, Explorer 20, Adventurer 30,
+  # Voyager 40, Maverick 60, Polymath 80, Universalist 100.
+  param([int]$Count)
+  if ($Count -lt 0) { $Count = 0 }
+  $current = $null
+  $next = $null
+  foreach ($t in $script:BadgeTiers) {
+    if ($Count -ge $t.Count) { $current = $t }
+    elseif (-not $next) { $next = $t }
+  }
+  $name = if ($current) { $current.Name } else { 'Not started' }
+  $nextName = if ($next) { $next.Name } else { $null }
+  $nextCount = if ($next) { [int]$next.Count } else { $null }
+  $remaining = if ($next) { [int]($next.Count - $Count) } else { 0 }
+  return [pscustomobject]@{
+    Count = $Count; Name = $name; NextName = $nextName; NextCount = $nextCount
+    Remaining = $remaining; IsMax = ($null -eq $next)
+  }
+}
+
+function Test-BadgeDuration {
+  # Discord registers a Game Variety entry only after roughly 10-15 minutes of play.
+  # 0 is open-ended (no limit), fine as long as the run is left up long enough.
+  param([int]$Seconds)
+  return ($Seconds -eq 0 -or $Seconds -ge $script:BadgeMinSeconds)
+}
+
+function ConvertTo-BadgeGameCount {
+  # Blank = default 3; all/*/0 = every unused game (0); otherwise 1..100000.
+  param([string]$Text = '')
+  if ([string]::IsNullOrWhiteSpace($Text)) { return 3 }
+  $t = $Text.Trim().ToLowerInvariant()
+  if ($t -in @('all', '*', '0')) { return 0 }
+  $n = 0
+  if (-not [int]::TryParse($t, [ref]$n) -or $n -lt 1 -or $n -gt 100000) {
+    throw "Invalid game count '$Text'. Use a whole number from 1 to 100000, or 'all' for every unused game."
+  }
+  return $n
+}
+
+function ConvertTo-BadgeDurationSeconds {
+  # Blank = 15m; accepts 15m..2h per game; rejects invalid, short and open-ended values.
+  param([string]$Text = '')
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $script:BadgeMinSeconds }
+  $secs = $null
+  try { $secs = [int](ConvertTo-DurationSeconds $Text) } catch { $secs = $null }
+  if ($null -eq $secs -or $secs -le 0 -or $secs -lt $script:BadgeMinSeconds) {
+    throw "Each game needs at least 15 minutes (15m) for Discord's Game Variety credit."
+  }
+  if ($secs -gt 7200) { throw 'Keep each game at 120 minutes (2h) or less.' }
+  return $secs
+}
+
+function Get-RandomDetectableGames {
+  # Up to -Count distinct random eligible games, chosen in one pass over the list.
+  param(
+    [Parameter(Mandatory)][object[]]$Apps,
+    [int]$Count = 1,
+    [string[]]$ExcludeIds = @(),
+    [string[]]$ExcludeNames = @()
+  )
+  if (-not $Apps -or $Apps.Count -eq 0 -or $Count -le 0) { return @() }
+  $eligible = @(Get-EligibleDetectableGames -Apps $Apps -ExcludeIds $ExcludeIds -ExcludeNames $ExcludeNames)
+  if ($eligible.Count -eq 0) { return @() }
+  $take = [Math]::Min($Count, $eligible.Count)
+  return @($eligible | Get-Random -Count $take)
+}
+
+function Read-BadgeRetry {
+  # Games started but not finished by the badge farmer (id + name).
+  if (-not (Test-Path -LiteralPath $BadgeRetryFile)) { return @() }
+  try {
+    $d = Get-Content -LiteralPath $BadgeRetryFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $d -or $null -eq $d.games) { return @() }
+    return @($d.games | Where-Object { $_ -and $_.id })
+  } catch { return @() }
+}
+
+function Save-BadgeRetryList {
+  param([object[]]$List = @())
+  Save-Json -Path $BadgeRetryFile -Object ([pscustomobject]@{
+    updated_at = (Get-Date).ToString('o'); games = @($List)
+  })
+}
+
+function Add-BadgeRetry {
+  # Queue a game for retry (idempotent). Kept on skip/stop/failure/abrupt exit.
+  param([string]$AppId, [string]$Name = '')
+  if ([string]::IsNullOrWhiteSpace($AppId)) { return $false }
+  try {
+    $list = @(Read-BadgeRetry)
+    $existing = @($list | Where-Object { [string]$_.id -eq $AppId }) | Select-Object -First 1
+    if ($existing -and [string]$existing.name -eq $Name) { return $false }
+    $updated = @($list | Where-Object { [string]$_.id -ne $AppId })
+    $updated += [pscustomobject]@{ id = $AppId; name = $Name; at = (Get-Date).ToString('o') }
+    Save-BadgeRetryList -List $updated
+    return $true
+  } catch { return $false }
+}
+
+function Remove-BadgeRetry {
+  # Drop a game from the retry queue once a badge run completes it.
+  param([string]$AppId)
+  if ([string]::IsNullOrWhiteSpace($AppId)) { return $false }
+  try {
+    $list = @(Read-BadgeRetry)
+    $after = @($list | Where-Object { [string]$_.id -ne $AppId })
+    if ($after.Count -eq $list.Count) { return $false }
+    Save-BadgeRetryList -List $after
+    return $true
+  } catch { return $false }
+}
+
+function Get-BadgeRunPicks {
+  <#
+    Choose unused detectable games for a badge run. Skips spoof history, quests export,
+    completed quests and names in Discord's detection log, except games in the retry queue
+    (skipped/stopped/failed before completing) so an interrupted run resumes cleanly.
+    -WantCount 0 picks every unused game.
+  #>
+  param([object[]]$Apps = @(), [int]$WantCount = 3)
+  if (-not $Apps -or $Apps.Count -eq 0) { return @() }
+  $ex = Get-SpoofExclusions
+  $retry = @{}
+  foreach ($r in @(Read-BadgeRetry)) {
+    if ($r.id) { $retry[([string]$r.id).ToLowerInvariant()] = $true }
+    if ($r.name) { $retry[([string]$r.name).ToLowerInvariant()] = $true }
+  }
+  $appsById = @{}
+  foreach ($a in @($Apps)) {
+    if ($null -eq $a) { continue }
+    $id = [string]$a.id
+    if ($id -and -not $appsById.ContainsKey($id)) { $appsById[$id] = $a }
+  }
+  $excludeIds = New-Object System.Collections.Generic.List[string]
+  $excludeNames = New-Object System.Collections.Generic.List[string]
+  foreach ($id in @($ex.Ids)) {
+    if (-not $id) { continue }
+    $sid = [string]$id
+    $keep = $retry.ContainsKey($sid.ToLowerInvariant())
+    if (-not $keep -and $appsById.ContainsKey($sid)) {
+      $an = ([string]$appsById[$sid].name).ToLowerInvariant()
+      if ($an -and $retry.ContainsKey($an)) { $keep = $true }
+    }
+    if (-not $keep) { $excludeIds.Add($sid) }
+  }
+  foreach ($n in @($ex.Names)) {
+    if (-not $n) { continue }
+    $sn = ([string]$n).ToLowerInvariant()
+    if (-not $retry.ContainsKey($sn)) { $excludeNames.Add($sn) }
+  }
+  try {
+    foreach ($g in @(Get-DiscordDetectedGames -Days 3650)) {
+      if (-not $g -or [string]::IsNullOrWhiteSpace([string]$g.Game)) { continue }
+      $sn = ([string]$g.Game).ToLowerInvariant()
+      if (-not $retry.ContainsKey($sn)) { $excludeNames.Add($sn) }
+    }
+  } catch {}
+  $count = if ($WantCount -le 0) { @($Apps).Count } else { $WantCount }
+  return @(Get-RandomDetectableGames -Apps $Apps -Count $count -ExcludeIds $excludeIds.ToArray() -ExcludeNames $excludeNames.ToArray())
+}
+
+function Get-BadgePickNameRows {
+  # First 15 game names plus "... and N more" so 100+ picks fit on screen.
+  param([object[]]$Picks = @(), [int]$MaxNames = 15)
+  $rows = @()
+  if (-not $Picks -or $Picks.Count -eq 0) { return $rows }
+  $show = [Math]::Min($MaxNames, $Picks.Count)
+  for ($i = 0; $i -lt $show; $i++) {
+    $rows += ('  {0,2}. {1}' -f ($i + 1), $Picks[$i].App.name)
+  }
+  if ($Picks.Count -gt $show) { $rows += ('  ... and {0} more' -f ($Picks.Count - $show)) }
+  return $rows
+}
+
+function Set-BadgeKeepAwake {
+  # While a badge run is active, keep the PC awake (display may stay on); reset in finally.
+  param([bool]$On = $false)
+  try {
+    if (-not ('DiscordGames.PowerState' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace DiscordGames {
+  public static class PowerState {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint SetThreadExecutionState(uint flags);
+    public static uint KeepAwake(bool on) {
+      // ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x1) | ES_DISPLAY_REQUIRED (0x2)
+      uint flags = 0x80000000u | (on ? 0x00000003u : 0x00000000u);
+      return SetThreadExecutionState(flags);
+    }
+  }
+}
+'@
+    }
+    [void][DiscordGames.PowerState]::KeepAwake($On)
+    return $true
+  } catch { return $false }
+}
+
+function Get-DiscordLogPaths {
+  # Game-detection logs written by the Discord desktop app (stable, PTB, Canary).
+  $paths = New-Object System.Collections.Generic.List[string]
+  if ([string]::IsNullOrWhiteSpace($env:APPDATA)) { return @() }
+  foreach ($channel in 'discord', 'discordcanary', 'discordptb') {
+    $p = Join-Path $env:APPDATA "$channel\logs\renderer_js.log"
+    if (Test-Path -LiteralPath $p) { $paths.Add($p) }
+  }
+  return @($paths.ToArray())
+}
+
+function ConvertFrom-DiscordGameLog {
+  # Parse Discord's renderer log "handleRunningGamesChange" lines (game detection only).
+  # Pure (takes lines) so the smoke tests can feed a synthetic log. Read-only: never
+  # touches tokens, LevelDB or account stores.
+  param([string[]]$Lines = @())
+  $rows = New-Object System.Collections.Generic.List[object]
+  $rxVisible = '^\[(?<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.\d+\].*handleRunningGamesChange visibleGame=(?<game>.+?) newPrimaryKey=(?<key>.+?) currentSessionGameKey='
+  $rxStart = '^\[(?<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.\d+\].*handleRunningGamesChange - starting session for (?<key>.+?) \(id='
+  foreach ($line in @($Lines)) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $game = $null
+    $key = $null
+    $ts = $null
+    if ($line -match $rxVisible) {
+      $ts = $Matches.ts; $game = $Matches.game; $key = $Matches.key
+      if ($game -eq 'null' -or [string]::IsNullOrWhiteSpace($game)) { continue }
+      if ($key -eq 'null') { $key = '' }
+    } elseif ($line -match $rxStart) {
+      $ts = $Matches.ts; $key = $Matches.key
+      $game = $key
+      $idx = $key.LastIndexOf('.exe:')
+      if ($idx -ge 0) { $game = $key.Substring($idx + 5) }
+      if ([string]::IsNullOrWhiteSpace($game)) { continue }
+    } else { continue }
+    $at = [datetime]::MinValue
+    try { $at = [datetime]::ParseExact($ts, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+    $rows.Add([pscustomobject]@{ At = $at; Game = $game; Key = $key })
+  }
+  return @($rows.ToArray())
+}
+
+function Read-DiscordGameLog {
+  # All game-detection lines Discord wrote (newest log tail, up to 8 MB per channel).
+  $lines = New-Object System.Collections.Generic.List[string]
+  foreach ($p in @(Get-DiscordLogPaths)) {
+    try {
+      $share = [IO.FileShare]([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+      $fs = [IO.File]::Open($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+      try {
+        if ($fs.Length -gt 8MB) { [void]$fs.Seek(-8MB, [IO.SeekOrigin]::End) }
+        $sr = New-Object IO.StreamReader($fs)
+        try { $text = $sr.ReadToEnd() } finally { $sr.Dispose() }
+      } finally { $fs.Dispose() }
+      foreach ($l in ($text -split "`r?`n")) { if ($l) { $lines.Add($l) } }
+    } catch {}
+  }
+  return @(ConvertFrom-DiscordGameLog -Lines $lines.ToArray())
+}
+
+function Get-DiscordDetectedGames {
+  # Unique games Discord detected recently, newest first.
+  param([int]$Days = 30)
+  $since = (Get-Date).AddDays(-$Days)
+  $byName = @{}
+  foreach ($r in @(Read-DiscordGameLog)) {
+    if ($r.At -lt $since -or [string]::IsNullOrWhiteSpace($r.Game)) { continue }
+    $k = $r.Game.ToLowerInvariant()
+    if (-not $byName.ContainsKey($k) -or $byName[$k].At -lt $r.At) { $byName[$k] = $r }
+  }
+  return @($byName.Values | Sort-Object At -Descending)
+}
+
+function Test-DiscordDetectedGame {
+  # Did Discord's own log show this stub exe (or game name) at/after the run started?
+  param(
+    [string]$ExePath = '',
+    [string]$GameName = '',
+    [datetime]$StartedAt = [datetime]::MinValue,
+    [string[]]$Lines = $null
+  )
+  $rows = if ($null -ne $Lines) { @(ConvertFrom-DiscordGameLog -Lines $Lines) } else { @(Read-DiscordGameLog) }
+  $needle = ($ExePath -replace '\\', '/').ToLowerInvariant()
+  $since = $StartedAt.AddSeconds(-5)
+  $hits = @($rows | Where-Object {
+    $_.At -ge $since -and (
+      ($needle -and ([string]$_.Key).ToLowerInvariant().Contains($needle)) -or
+      ($GameName -and $_.Game -eq $GameName)
+    )
+  })
+  if ($hits.Count -eq 0) {
+    return [pscustomobject]@{ Detected = $false; Game = $GameName; At = $null; Evidence = '' }
+  }
+  $last = $hits | Sort-Object At | Select-Object -Last 1
+  return [pscustomobject]@{ Detected = $true; Game = $last.Game; At = $last.At; Evidence = 'renderer_js.log' }
+}
+
+function Read-BadgeState {
+  # Last badge count the user entered (0 + HasCount=$false when unknown).
+  $state = [pscustomobject]@{ Count = 0; HasCount = $false; UpdatedAt = $null }
+  if (-not (Test-Path -LiteralPath $BadgeStateFile)) { return $state }
+  try {
+    $d = Get-Content -LiteralPath $BadgeStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -ne $d.count -and [string]$d.count -match '^\d+$') {
+      $state.Count = [int]$d.count
+      $state.HasCount = $true
+      $state.UpdatedAt = [string]$d.updated_at
+    }
+  } catch {}
+  return $state
+}
+
+function Save-BadgeState {
+  param([int]$Count)
+  Save-Json -Path $BadgeStateFile -Object ([pscustomobject]@{
+    count = $Count; updated_at = (Get-Date).ToString('o')
+  })
+}
+
+function Read-BadgeRuns {
+  if (-not (Test-Path -LiteralPath $BadgeRunsFile)) { return @() }
+  try {
+    $d = Get-Content -LiteralPath $BadgeRunsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $d -or $null -eq $d.runs) { return @() }
+    return @($d.runs | Where-Object { $_ -and $_.id })
+  } catch { return @() }
+}
+
+function Add-BadgeRun {
+  # Best-effort history of badge runs + whether Discord's log showed each detection.
+  param(
+    [string]$AppId, [string]$Name = '', [long]$StartedAtMs = 0, [long]$EndsAtMs = 0,
+    [int]$Seconds = 0, [bool]$Detected = $false, [string]$Evidence = ''
+  )
+  if ([string]::IsNullOrWhiteSpace($AppId)) { return }
+  try {
+    $runs = @(Read-BadgeRuns)
+    $runs += [pscustomobject]@{
+      id = [guid]::NewGuid().ToString('N'); app_id = $AppId; name = $Name
+      started_at_ms = $StartedAtMs; ended_at_ms = $EndsAtMs; seconds = $Seconds
+      detected = $Detected; evidence = $Evidence; at = (Get-Date).ToString('o')
+    }
+    if ($runs.Count -gt 300) { $runs = @($runs | Select-Object -Last 300) }
+    Save-Json -Path $BadgeRunsFile -Object ([pscustomobject]@{
+      updated_at = (Get-Date).ToString('o'); runs = $runs
+    })
+  } catch {}
+}
+
+function Read-BadgeMinutesPerGame {
+  # Prompt for per-game badge duration (Enter = 15m, 15m..2h). Returns seconds or $null.
+  while ($true) {
+    $raw = Read-UserText -Prompt 'Minutes per game (Enter = 15m, min 15m, max 120m; Esc / Left = back)' -AllowBack
+    if ($null -eq $raw) { return $null }
+    try { return [int](ConvertTo-BadgeDurationSeconds -Text $raw) }
+    catch { Write-Warn2 "$_" }
+  }
+}
+
+function Invoke-BadgeRunGames {
+  <#
+    Shared unattended badge runner. Starts each picked game for -Seconds with 30-60 s gaps,
+    checks Discord's renderer log 1.5 s after each natural finish, and continues past
+    per-game failures (stops after 5 consecutive failures). 'S' skips a game; 'Q'/Esc/Left/B
+    stops the run. Games stay in data\badge-retry.json unless they finish, and spoof
+    history is only written for finished games. Blocks idle sleep while running.
+  #>
+  param(
+    [Parameter(Mandatory)][object[]]$Picks,
+    [Parameter(Mandatory)][int]$Seconds
+  )
+  $result = [pscustomobject]@{
+    Total = $Picks.Count; Completed = 0; Skipped = 0; Failed = 0; Detected = 0
+    Stopped = $false; Error = ''; Seconds = $Seconds; ElapsedSeconds = 0
+  }
+  if ($Picks.Count -eq 0) { return $result }
+
+  Clear-RunFlags
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $awakeSet = $false
+  $consecutiveFailures = 0
+  try {
+    try { [void](Set-BadgeKeepAwake -On $true); $awakeSet = $true } catch {}
+    for ($i = 0; $i -lt $Picks.Count; $i++) {
+      $pick = $Picks[$i]
+      $rec = $null
+      try {
+        Clear-UiScreen
+        Write-Host 'Game Variety badge run' -ForegroundColor Magenta
+        Write-Host ('  [{0}/{1}] {2}' -f ($i + 1), $Picks.Count, $pick.App.name) -ForegroundColor Green
+        Write-Host ('  Exe  : {0}' -f $pick.Exe.name) -ForegroundColor DarkGray
+        Write-Host ('  Run  : {0}  (Discord needs ~10-15 min of detected play)' -f (Format-SecondsShort $Seconds))
+        Write-Host ('  {0}' -f (Get-BadgeStatusLine)) -ForegroundColor DarkGray
+        Write-Host ('  So far: {0} done, {1} skipped, {2} failed' -f $result.Completed, $result.Skipped, $result.Failed) -ForegroundColor DarkGray
+        Write-Host '  Starting...' -ForegroundColor DarkGray
+
+        [void](Add-BadgeRetry -AppId ([string]$pick.App.id) -Name ([string]$pick.App.name))
+        $rec = Start-Activity -App $pick.App -Exe $pick.Exe -DurationSeconds $Seconds -IsQueue -DeferSpoofHistory
+        $until = ConvertFrom-UnixMs ([long]$rec.EndsAtMs)
+        Clear-UiScreen
+        Write-Host 'Game Variety badge run' -ForegroundColor Magenta
+        Write-Host ('  [{0}/{1}] {2}' -f ($i + 1), $Picks.Count, $rec.Game) -ForegroundColor Green
+        Write-Host ('  Game : {0}' -f $rec.Game)
+        Write-Host ('  Ends : {0}  ({1})' -f $until.ToString('HH:mm:ss'), (Format-SecondsShort $Seconds))
+        Write-Host ('  {0}' -f (Get-BadgeStatusLine)) -ForegroundColor DarkGray
+
+        $waitResult = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $Seconds `
+          -Footer @(
+            '{S} skip this game  |  {Q} / {Esc} / {Left} / {B} stop run'
+            'This console stays the only visible window; Discord must be open with data personalization ON'
+          )
+        Write-Host ''
+        if ($waitResult -eq 'completed') {
+          $consecutiveFailures = 0
+          Start-Sleep -Milliseconds 1500
+          $started = ConvertFrom-UnixMs ([long]$rec.StartedAtMs)
+          $det = Test-DiscordDetectedGame -ExePath $rec.ExePath -GameName $rec.Game -StartedAt $started
+          if ($det.Detected) {
+            $result.Detected++
+            Write-Ok ('Finished {0} - Discord''s log detected this stub ({1:HH:mm:ss}).' -f $rec.Game, $det.At)
+          } else {
+            Write-Warn2 ('Finished {0} - Discord''s log has not shown this stub yet.' -f $rec.Game)
+          }
+          Add-BadgeRun -AppId $rec.AppId -Name $rec.Game -StartedAtMs ([long]$rec.StartedAtMs) -EndsAtMs ([long]$rec.EndsAtMs) `
+            -Seconds $Seconds -Detected ([bool]$det.Detected) -Evidence ([string]$det.Evidence)
+          [void](Add-SpoofHistory -AppId ([string]$pick.App.id) -Name ([string]$pick.App.name) -Exe ([string]$rec.ExePath) -RunId ([string]$rec.RunId))
+          [void](Remove-BadgeRetry -AppId ([string]$pick.App.id))
+          $result.Completed++
+        } elseif ($waitResult -eq 'skip') {
+          [void](Stop-Activity -Quiet)
+          Start-Sleep -Milliseconds 600
+          Clear-RunFlags
+          $result.Skipped++
+          Write-Warn2 ('Skipped {0} (no badge credit expected; stays queued for retry).' -f $rec.Game)
+        } else {
+          [void](Stop-Activity -Quiet)
+          $result.Stopped = $true
+          Write-Warn2 ('Stopped: {0} (stays queued for retry).' -f $rec.Game)
+          break
+        }
+      } catch {
+        $err = "$_"
+        $result.Failed++
+        $result.Error = $err
+        $consecutiveFailures++
+        try { [void](Stop-Activity -Quiet) } catch {}
+        try { Clear-RunFlags } catch {}
+        Write-Host ''
+        Write-Err2 ('Game failed ({0}/{1}): {2}' -f ($i + 1), $Picks.Count, $pick.App.name)
+        Write-Info ('  {0}' -f $err)
+        Write-Info '  Continuing with the next game...'
+        if ($consecutiveFailures -ge 5) {
+          Write-Warn2 'Stopped after 5 consecutive failures to avoid burning through the list.'
+          $result.Stopped = $true
+          break
+        }
+        Start-Sleep -Seconds 2
+      }
+
+      if ($i -lt $Picks.Count - 1) {
+        $gap = Get-Random -Minimum 30 -Maximum 61
+        Write-Host ('  Next game starts in {0}...' -f (Format-SecondsShort $gap)) -ForegroundColor DarkGray
+        $gapEnd = (Get-Date).AddSeconds($gap)
+        $floor = (Get-Date).AddSeconds([Math]::Min(15, $gap))
+        $gapResult = Wait-WithControls -Until $gapEnd -Mode Queue -SkipFloorUntil $floor -ShowCountdown -NextLabel 'Next game' `
+          -Footer '{S} skip the wait (after 15 s)  |  {Q} / {Esc} / {Left} / {B} stop run'
+        Clear-RunFlags
+        if ($gapResult -eq 'stop') {
+          $result.Stopped = $true
+          Write-Warn2 'Badge run stopped during gap.'
+          break
+        }
+      }
+    }
+  } catch {
+    $result.Error = "$_"
+    $result.Stopped = $true
+    try { [void](Stop-Activity -Quiet) } catch {}
+    Write-Host ''
+    Write-Err2 ('Badge run error: {0}' -f $result.Error)
+  } finally {
+    if ($awakeSet) { try { [void](Set-BadgeKeepAwake -On $false) } catch {} }
+    $sw.Stop()
+    $result.ElapsedSeconds = [int]$sw.Elapsed.TotalSeconds
+  }
+
+  Clear-UiScreen
+  Write-Host 'Badge run finished' -ForegroundColor Magenta
+  Write-Host ''
+  if ($result.Error) { Write-Err2 ('Last error: {0}' -f $result.Error) }
+  Write-Host ('  Completed : {0} of {1}' -f $result.Completed, $result.Total)
+  if ($result.Skipped -gt 0) { Write-Host ('  Skipped   : {0}' -f $result.Skipped) -ForegroundColor Yellow }
+  if ($result.Failed -gt 0) { Write-Host ('  Failed    : {0}' -f $result.Failed) -ForegroundColor Yellow }
+  Write-Host ('  Time      : {0}' -f (Format-SecondsShort $result.ElapsedSeconds))
+  if ($result.Stopped) {
+    Write-Warn2 '  Stopped early - remaining game(s) were not run.'
+  } elseif ($result.Completed -eq $result.Total) {
+    Write-Ok '  All planned games completed.'
+  }
+  if ($result.Skipped -gt 0 -or $result.Failed -gt 0 -or $result.Stopped) {
+    Write-Info '  Started but unfinished games stay in data\badge-retry.json; remaining unused games are picked next run.'
+  }
+  $detColor = if ($result.Detected -gt 0) { 'Green' } else { 'Yellow' }
+  Write-Host ('  Log check : {0} of {1} completed run(s) seen in Discord''s renderer log' -f $result.Detected, $result.Completed) -ForegroundColor $detColor
+  if ($result.Detected -eq 0 -and $result.Completed -gt 0) {
+    Write-Info '  No confirmed log line: check Discord was open the whole time and its renderer_js.log is updating.'
+  }
+  $state = Read-BadgeState
+  if ($state.HasCount -and $result.Detected -gt 0) {
+    $before = Get-BadgeTier -Count ([int]$state.Count)
+    $afterCount = [int]$state.Count + $result.Detected
+    $after = Get-BadgeTier -Count $afterCount
+    $line = '  If all {0} detected game(s) are new, count could rise from {1} to {2}' -f $result.Detected, $state.Count, $afterCount
+    if ($after.Name -ne $before.Name) { $line += (' (tier: {0} -> {1})' -f $before.Name, $after.Name) }
+    Write-Host $line -ForegroundColor Gray
+  }
+  Write-Host '  Discord confirms badge progress server-side - allow hours (sometimes 1-2 days).' -ForegroundColor Gray
+  Write-Host '  If the count does not move: User Settings > Data & Privacy >' -ForegroundColor DarkGray
+  Write-Host '  "Use data to personalize my Discord experience" ON, then fully restart Discord.' -ForegroundColor DarkGray
+  Write-Host '  Check the raw log any time from menu [7] > Check Discord detection log.' -ForegroundColor DarkGray
+  return $result
+}
+
 #endregion
 
 #region Activity host
@@ -1070,10 +1776,12 @@ function Write-ActivityHostHta {
 
   $buttons = '  <button onclick="window.close()">End activity</button>'
   if ($IsQueue) {
-    $buttons = @'
-  <button class="skip" onclick="finish('skip')">Skip quest</button>
-  <button class="exit" onclick="finish('stop')">Exit queue</button>
-'@
+    $skipLabel = if ([string]::IsNullOrEmpty($QuestName)) { 'Skip game' } else { 'Skip quest' }
+    $exitLabel = if ([string]::IsNullOrEmpty($QuestName)) { 'Exit run' } else { 'Exit queue' }
+    $buttons = @"
+  <button class="skip" onclick="finish('skip')">$skipLabel</button>
+  <button class="exit" onclick="finish('stop')">$exitLabel</button>
+"@
   }
 
   $content = @"
@@ -1093,7 +1801,7 @@ function Write-ActivityHostHta {
   MINIMIZEBUTTON="yes"
   SCROLL="no"
   SELECTION="no"
-  SHOWINTASKBAR="yes"
+  SHOWINTASKBAR="no"
   SINGLEINSTANCE="no"
   SYSMENU="yes"
 />
@@ -1440,13 +2148,34 @@ namespace DiscordGames {
     [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetClassName(IntPtr hWnd, StringBuilder text, int max);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int command);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")] static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")] static extern IntPtr GetWindowLong32(IntPtr hWnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")] static extern IntPtr SetWindowLong32(IntPtr hWnd, int index, IntPtr value);
+    const int GWL_EXSTYLE = -20;
+    const long WS_EX_TOOLWINDOW = 0x00000080L;
+    const long WS_EX_APPWINDOW = 0x00040000L;
+    static IntPtr GetLong(IntPtr h, int idx) {
+      return IntPtr.Size == 8 ? GetWindowLongPtr64(h, idx) : GetWindowLong32(h, idx);
+    }
+    static void SetLong(IntPtr h, int idx, long val) {
+      if (IntPtr.Size == 8) { SetWindowLongPtr64(h, idx, new IntPtr(val)); }
+      else { SetWindowLong32(h, idx, new IntPtr(val)); }
+    }
     public static bool Minimize(uint processId) {
       bool done = false;
       EnumWindows((h, l) => {
         uint pid; GetWindowThreadProcessId(h, out pid);
         if (pid != processId || !IsWindowVisible(h)) return true;
         StringBuilder cls = new StringBuilder(64); GetClassName(h, cls, 64);
-        if (cls.ToString().StartsWith("HTML Application Host")) { ShowWindow(h, 7); done = true; }
+        if (cls.ToString().StartsWith("HTML Application Host")) {
+          // Tool window: stays off the taskbar and Alt+Tab; minimize without activating.
+          long ex = GetLong(h, GWL_EXSTYLE).ToInt64();
+          ex = (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+          SetLong(h, GWL_EXSTYLE, ex);
+          ShowWindow(h, 7);
+          done = true;
+        }
         return true;
       }, IntPtr.Zero);
       return done;
@@ -1460,7 +2189,7 @@ namespace DiscordGames {
       Start-Sleep -Milliseconds 200
     }
   } catch {
-    Write-Warn2 'Could not minimize the activity window. You can minimize it manually.'
+    Write-Warn2 'Could not hide the activity host window automatically.'
   }
 }
 
@@ -1471,7 +2200,8 @@ function Start-Activity {
     [Parameter(Mandatory)]$Exe,
     [int]$DurationSeconds = 0,
     $Quest = $null,
-    [switch]$IsQueue
+    [switch]$IsQueue,
+    [switch]$DeferSpoofHistory
   )
   if (Test-ActivityBusy) { throw 'Blocked: an activity is already running. Stop it first, or wait until it finishes.' }
 
@@ -1515,6 +2245,9 @@ function Start-Activity {
     QuestApp        = if ($Quest) { [string]$Quest.App } else { '' }
   }
   Save-Json -Path (Get-RunPath 'active.json') -Object $record
+  if (-not $DeferSpoofHistory) {
+    [void](Add-SpoofHistory -AppId ([string]$App.id) -Name ([string]$App.name) -Exe $stub.FullPath -RunId $runId)
+  }
   return $record
 }
 
@@ -1533,6 +2266,7 @@ function Wait-WithControls {
     [datetime]$SkipFloorUntil = [datetime]::MinValue,
     [int]$TotalSeconds = 0,
     [switch]$ShowCountdown,
+    [string]$NextLabel = 'Next quest',
     [string[]]$Footer = @()   # key-hint rows (Write-HintRow markup) drawn below the countdown
   )
   $unbounded = ($Until -eq [datetime]::MaxValue)
@@ -1596,7 +2330,7 @@ function Wait-WithControls {
           $pct = if ($TotalSeconds -gt 0) { [int][Math]::Min(100, [Math]::Max(0, [Math]::Round((($TotalSeconds - $left) / [double]$TotalSeconds) * 100))) } else { 0 }
           $line = '  {0} left  ·  ends {1}  {2} {3}%' -f (Format-SecondsShort $left), $Until.ToString('HH:mm:ss'), (Format-ProgressBar $pct), $pct
         } else {
-          $line = '  Next quest in {0}  ·  at {1}' -f (Format-SecondsShort $left), $Until.ToString('HH:mm:ss')
+          $line = '  {0} in {1}  ·  at {2}' -f $NextLabel, (Format-SecondsShort $left), $Until.ToString('HH:mm:ss')
         }
         if ($row -ge 0) { Write-ConsoleRow -Y $row -Text $line -Fg White }
         else { Write-Host ($line + '   ') -NoNewline; Write-Host "`r" -NoNewline }
@@ -1635,7 +2369,8 @@ function Wait-SingleRun {
   Clear-UiScreen
   Write-Host 'Activity running' -ForegroundColor Magenta
   Write-Host ''
-  Write-Host '  Activity runs minimized. Restore its taskbar window to see the countdown.' -ForegroundColor DarkGray
+  Write-Host '  This console is the only window to watch; keep it open (minimize or move it).' -ForegroundColor DarkGray
+  Write-Host '  The hidden activity host stays off the taskbar and Alt+Tab.' -ForegroundColor DarkGray
   Write-Host ''
   if ($Record.QuestName) { Write-Host ("  Quest : {0}" -f $Record.QuestName) -ForegroundColor Gray }
   Write-Host ("  Game  : {0}" -f $Record.Game)
@@ -1649,7 +2384,7 @@ function Wait-SingleRun {
     Write-Host '  Note  : open-ended run — it stays up until you stop it' -ForegroundColor DarkGray
   }
   $footer = @(
-    '{Enter} / {Esc} / {Left} / {B} back to menu  |  the activity keeps running'
+    '{Enter} / {Esc} / {Left} / {B} back to menu  |  the activity keeps running in the background'
     'To stop early: back to menu, then {3} Stop'
   )
   $result = Wait-WithControls -Record $Record -Until $until -Mode Detach -ShowCountdown -TotalSeconds ([int]$Record.DurationSeconds) -Footer $footer
@@ -1731,7 +2466,7 @@ function Invoke-QuestRun {
     Write-Host ''
     Write-Ok ("Queue: {0} PLAY quest(s)" -f $Quests.Count)
     Write-Info 'Each quest runs for its remaining time plus 30 seconds; the next starts automatically.'
-    Write-Info 'You can minimize this console; keep it open until the queue finishes.'
+    Write-Info 'You can minimize or move this console; keep it open until the queue finishes.'
     Start-Sleep -Milliseconds 800
   }
   Clear-RunFlags
@@ -1774,7 +2509,7 @@ function Invoke-QuestRun {
       Write-Host ("  Ends  : {0}" -f $until.ToString('HH:mm:ss'))
 
       $result = Wait-WithControls -Record $rec -Until $until -Mode Queue -ShowCountdown -TotalSeconds $secs `
-        -Footer '{S} skip quest  |  {Q} / {Esc} / {Left} / {B} exit queue  |  or use the activity window buttons'
+        -Footer '{S} skip quest  |  {Q} / {Esc} / {Left} / {B} exit queue'
       Write-Host ''
       if ($result -eq 'stop') {
         [void](Stop-Activity -Quiet)
@@ -1830,50 +2565,91 @@ function Invoke-QuestRun {
 #region Flows and menus
 
 function Invoke-FreeActivity {
-  # Any detectable game, not tied to a quest. Used by menu [2] and the -Game / -Duration CLI.
-  param([string]$GameQuery, [string]$DurationText, [switch]$FromMenu)
+  # Any detectable game, not tied to a quest. Used by menu [2] and the -Game / -Duration / -Random CLI.
+  param([string]$GameQuery, [string]$DurationText, [switch]$FromMenu, [switch]$RandomGame)
 
   if (Test-ActivityBusy -Warn) { if ($FromMenu) { Wait-ForUserContinue }; return }
 
-  if ([string]::IsNullOrWhiteSpace($GameQuery)) {
-    Write-Host ''
-    Write-Info 'Free game activity (any detectable game — not tied to a quest).'
-    Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
-    Write-Host ''
-    while ($true) {
-      # $GameQuery is [string], so read into an untyped variable to keep $null (= back).
-      $typed = Read-UserText -Prompt 'Search for a game (name or exe fragment, Esc / Left = back)' -AllowBack:$FromMenu
-      if ($null -eq $typed) { return }
-      $GameQuery = $typed
-      if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
-      Write-Warn2 'Enter a search term.'
+  $app = $null
+  $exe = $null
+  if (-not $RandomGame) {
+    if ([string]::IsNullOrWhiteSpace($GameQuery)) {
+      Write-Host ''
+      Write-Info 'Free game activity (any detectable game — not tied to a quest).'
+      Write-Host '  Tip: for PLAY quests use menu [1] instead.' -ForegroundColor DarkGray
+      Write-Host '  Type @random for a random game not in your spoof history or quests.' -ForegroundColor DarkGray
+      Write-Host '  Game Variety badge credit needs about 15 minutes of play per game.' -ForegroundColor DarkGray
+      Write-Host ''
+      while ($true) {
+        # $GameQuery is [string], so read into an untyped variable to keep $null (= back).
+        $typed = Read-UserText -Prompt 'Search for a game or @random (Esc / Left = back)' -AllowBack:$FromMenu
+        if ($null -eq $typed) { return }
+        $GameQuery = $typed
+        if (-not [string]::IsNullOrWhiteSpace($GameQuery)) { break }
+        Write-Warn2 'Enter a search term.'
+      }
     }
+    if ($GameQuery.Trim() -eq '@random') { $RandomGame = $true }
   }
 
-  $found = @(Find-DetectableGames -Query $GameQuery)
-  if ($found.Count -eq 0) {
-    Write-Err2 "No Windows-detectable games matched '$GameQuery'."
-    Write-Info 'Tip: try a shorter fragment, e.g. "delta", "valorant", "overwatch".'
-    if ($FromMenu) { Wait-ForUserContinue }
-    return
+  if ($RandomGame) {
+    $pick = Get-RandomDetectableGame
+    if ($null -eq $pick) {
+      Write-Err2 'No unused Windows-detectable game left to pick.'
+      Write-Info 'Reset the picker by deleting data\spoofed-games.json, or search for a game by name.'
+      if ($FromMenu) { Wait-ForUserContinue }
+      return
+    }
+    $app = $pick.App
+    $exe = $pick.Exe
+  } else {
+    $found = @(Find-DetectableGames -Query $GameQuery)
+    if ($found.Count -eq 0) {
+      Write-Err2 "No Windows-detectable games matched '$GameQuery'."
+      Write-Info 'Tip: try a shorter fragment, e.g. "delta", "valorant", "overwatch".'
+      if ($FromMenu) { Wait-ForUserContinue }
+      return
+    }
+
+    $app = $found | Where-Object { $_.name -eq $GameQuery } | Select-Object -First 1
+    if (-not $app -and $found.Count -eq 1) { $app = $found[0] }
+    if (-not $app) {
+      $shown = @($found | Select-Object -First 25)
+      $options = @(for ($n = 0; $n -lt $shown.Count; $n++) {
+        [pscustomobject]@{ Key = [string]($n + 1); Label = ('{0}  ({1} exe)' -f $shown[$n].name, @(Get-Win32Executables $shown[$n]).Count); Color = 'Gray'; Enabled = $true; Value = $shown[$n] }
+      })
+      $title = 'Select game'
+      if ($found.Count -gt 25) { $title += " (first 25 of $($found.Count) — refine your search for more)" }
+      $app = Select-FromMenuOptions -Options $options -Title $title -AllowBack
+      if ($null -eq $app) { return }
+    }
+
+    $exe = Get-PreferredExecutable @(Get-Win32Executables $app)
   }
 
-  $app = $found | Where-Object { $_.name -eq $GameQuery } | Select-Object -First 1
-  if (-not $app -and $found.Count -eq 1) { $app = $found[0] }
-  if (-not $app) {
-    $shown = @($found | Select-Object -First 25)
-    $options = @(for ($n = 0; $n -lt $shown.Count; $n++) {
-      [pscustomobject]@{ Key = [string]($n + 1); Label = ('{0}  ({1} exe)' -f $shown[$n].name, @(Get-Win32Executables $shown[$n]).Count); Color = 'Gray'; Enabled = $true; Value = $shown[$n] }
-    })
-    $title = 'Select game'
-    if ($found.Count -gt 25) { $title += " (first 25 of $($found.Count) — refine your search for more)" }
-    $app = Select-FromMenuOptions -Options $options -Title $title -AllowBack
-    if ($null -eq $app) { return }
-  }
-
-  $exe = Get-PreferredExecutable @(Get-Win32Executables $app)
   $secs = Read-DurationSeconds -Existing $DurationText
   if ($null -eq $secs) { return }
+  if (-not (Test-BadgeDuration $secs)) {
+    $short = Format-SecondsShort $secs
+    if ($FromMenu) {
+      $rows = @(
+        ("  This run is {0}. Discord's Game Variety badge needs roughly 10-15 minutes" -f $short)
+        '  of detected play per game, so a short run shows as Playing but may not count.'
+        ''
+        '  What do you want to do?'
+      )
+      $dOptions = @(
+        [pscustomobject]@{ Key = '1'; Label = 'Run 15m instead (badge-safe)'; Color = 'Green'; Enabled = $true; Value = 'extend' }
+        [pscustomobject]@{ Key = '2'; Label = ("Keep {0}" -f $short);        Color = 'Yellow'; Enabled = $true; Value = 'keep' }
+        [pscustomobject]@{ Key = '0'; Label = 'Cancel';                       Color = 'DarkGray'; Enabled = $true; Value = 'cancel' }
+      )
+      $dChoice = Select-FromMenuOptions -Options $dOptions -Title $rows -AllowBack
+      if ($null -eq $dChoice -or $dChoice -eq 'cancel') { return }
+      if ($dChoice -eq 'extend') { $secs = $script:BadgeMinSeconds }
+    } else {
+      Write-Warn2 ("Note: {0} is below the ~15m Discord needs to count a Game Variety game." -f $short)
+    }
+  }
   if (Test-ActivityBusy -Warn) { if ($FromMenu) { Wait-ForUserContinue }; return }
 
   Clear-UiScreen
@@ -1882,10 +2658,351 @@ function Invoke-FreeActivity {
   Write-Host ("  Game     : {0}" -f $app.name)
   Write-Host ("  Exe      : {0}" -f $exe.name)
   Write-Host ("  Duration : {0}" -f $(if ($secs -gt 0) { Format-SecondsShort $secs } else { 'until closed manually' }))
-  Write-Host '  Opening activity window...' -ForegroundColor DarkGray
+  Write-Host '  Starting hidden activity host...' -ForegroundColor DarkGray
 
   $rec = Start-Activity -App $app -Exe $exe -DurationSeconds $secs
   [void](Wait-SingleRun -Record $rec)
+}
+
+function Get-BadgeStatusLine {
+  # One-line summary of the last entered Game Variety count, current tier and next threshold.
+  param($State = $null)
+  if ($null -eq $State) { $State = Read-BadgeState }
+  if (-not $State.HasCount) { return 'Badge: count not set - use "Set current badge game count"' }
+  $tier = Get-BadgeTier -Count ([int]$State.Count)
+  $line = 'Badge: {0} game(s)' -f $State.Count
+  if ($tier.Count -ge 2) { $line += ' - ' + $tier.Name }
+  if ($tier.IsMax) { return ($line + ' (max tier)') }
+  return ('{0}; next {1} at {2} ({3} more)' -f $line, $tier.NextName, $tier.NextCount, $tier.Remaining)
+}
+
+function Get-BadgeRequirementRows {
+  # Title rows for the [7] badge farmer menu (requirements, status, how counting works).
+  param($State = $null)
+  if ($null -eq $State) { $State = Read-BadgeState }
+  $rows = @()
+  $rows += [pscustomobject]@{ Text = '  Game Variety badge farmer'; Color = 'Cyan' }
+  $rows += [pscustomobject]@{ Text = ('  ' + (Get-BadgeStatusLine -State $State)); Color = 'Green' }
+  $rows += ''
+  $rows += [pscustomobject]@{ Text = '  Required Discord settings:'; Color = 'Yellow' }
+  $rows += [pscustomobject]@{ Text = '    User Settings > Data & Privacy > "Use data to personalize my Discord experience" ON'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '    Activity Privacy: game activity detection / share detected activities ON'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '  How Discord counts a game:'; Color = 'Yellow' }
+  $rows += [pscustomobject]@{ Text = '    One unique desktop game counts only after about 10-15 minutes of detected play.'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '    The Discord desktop app must be running while the game runs (stubs match the exe path).'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '    Badge counts sync server-side: expect hours, sometimes 1-2 days, before the number moves.'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '  Tiers: Sampler 2, Dabbler 5, Enthusiast 10, Ranger 15, Explorer 20, Adventurer 30,'; Color = 'DarkGray' }
+  $rows += [pscustomobject]@{ Text = '         Voyager 40, Maverick 60, Polymath 80, Universalist 100'; Color = 'DarkGray' }
+  $rows += [pscustomobject]@{ Text = '  [1] Random unused games (15m+ each)   [4] Farm all unused games unattended'; Color = 'Gray' }
+  $rows += [pscustomobject]@{ Text = '  Single console window: minimize or move it; S skip game, Q/Esc stop. Host stays off taskbar.'; Color = 'DarkGray' }
+  $rows += [pscustomobject]@{ Text = '  Sleep is blocked while a badge run is active; locking the PC is fine.'; Color = 'DarkGray' }
+  $rows += [pscustomobject]@{ Text = '  Picks skip spoof history, quests export/completed quests, and Discord detection log.'; Color = 'DarkGray' }
+  $rows += ''
+  return $rows
+}
+
+function Set-BadgeCount {
+  # Save the game count shown on the Discord profile and show tier progress.
+  Clear-UiScreen
+  Write-Host 'Set Game Variety badge count' -ForegroundColor Magenta
+  Write-Host ''
+  Write-Host '  Find it on your Discord profile: Badges > Game Variety.' -ForegroundColor Gray
+  Write-Host '  Discord syncs badge counts server-side, so the profile number can lag behind play.' -ForegroundColor DarkGray
+  $cur = Read-BadgeState
+  if ($cur.HasCount) { Write-Host ('  Last saved count: {0}' -f $cur.Count) -ForegroundColor DarkGray }
+  Write-Host ''
+  while ($true) {
+    $raw = Read-UserText -Prompt 'Badge game count (Esc / Left = back)' -AllowBack
+    if ($null -eq $raw) { return }
+    if ([string]::IsNullOrWhiteSpace($raw)) { Write-Warn2 'Enter a whole number, e.g. 24.'; continue }
+    $n = 0
+    if (-not [int]::TryParse($raw.Trim(), [ref]$n) -or $n -lt 0 -or $n -gt 100000) {
+      Write-Warn2 'Enter a whole number between 0 and 100000.'
+      continue
+    }
+    Save-BadgeState -Count $n
+    $saved = Read-BadgeState
+    Write-Host ''
+    Write-Ok ('Saved badge count: {0}' -f $n)
+    Write-Host ('  {0}' -f (Get-BadgeStatusLine -State $saved)) -ForegroundColor Green
+    Write-Host '  Tiers step at 2, 5, 10, 15, 20, 30, 40, 60, 80 and 100 games.' -ForegroundColor DarkGray
+    Wait-ForUserContinue
+    return
+  }
+}
+
+function Show-BadgeDetectionLog {
+  # Read-only view of games Discord's own renderer log detected, plus saved badge-run checks.
+  Clear-UiScreen
+  Write-Host 'Discord game-detection log' -ForegroundColor Magenta
+  Write-Host ''
+  $logs = @(Get-DiscordLogPaths)
+  if ($logs.Count -eq 0) {
+    Write-Warn2 'No Discord renderer_js.log found under %APPDATA%\discord\logs.'
+    Write-Info 'Start the Discord desktop app (stable, PTB or Canary) and play a game first.'
+    Wait-ForUserContinue
+    return
+  }
+  foreach ($p in $logs) { Write-Host ('  Log: {0}' -f $p) -ForegroundColor DarkGray }
+  Write-Host ''
+  $rows = @(Get-DiscordDetectedGames -Days 30)
+  if ($rows.Count -eq 0) {
+    Write-Warn2 'No detected games in the last 30 days of Discord logs.'
+    Write-Info 'Discord logs a game when it sees the process running. Keep Discord open while an activity runs.'
+    Write-Info 'Also check Data & Privacy > "Use data to personalize my Discord experience" is ON.'
+    Wait-ForUserContinue
+    return
+  }
+  Write-Host '  Recent games Discord detected (last 30 days, newest first):' -ForegroundColor Yellow
+  $shown = @($rows | Select-Object -First 20)
+  foreach ($g in $shown) {
+    Write-Host ('  {0:yyyy-MM-dd HH:mm:ss}  {1}' -f $g.At, $g.Game) -ForegroundColor Gray
+  }
+  $extra = $rows.Count - $shown.Count
+  if ($extra -gt 0) { Write-Host ('  ... and {0} more' -f $extra) -ForegroundColor DarkGray }
+  Write-Host ''
+  $runs = @(Read-BadgeRuns)
+  if ($runs.Count -gt 0) {
+    $confirmed = @($runs | Where-Object { $_.detected }).Count
+    Write-Host ('  Saved badge runs: {0} ({1} confirmed in log)' -f $runs.Count, $confirmed) -ForegroundColor Gray
+    $recent = @($runs | Sort-Object { [string]$_.at } -Descending | Select-Object -First 5)
+    foreach ($r in $recent) {
+      $when = [string]$r.at
+      if ($when.Length -ge 16) { $when = $when.Substring(0, 16).Replace('T', ' ') }
+      $status = if ($r.detected) { 'confirmed in log' } else { 'not seen in log' }
+      Write-Host ('  {0}  {1}  {2}  [{3}]' -f $when, $r.name, (Format-SecondsShort ([int]$r.seconds)), $status) -ForegroundColor DarkGray
+    }
+  } else {
+    Write-Host '  No saved badge runs yet (menu [7] > Start badge run).' -ForegroundColor DarkGray
+  }
+  Write-Host ''
+  Write-Host '  Badge counts still update server-side; the log only proves Discord saw the game.' -ForegroundColor DarkGray
+  Wait-ForUserContinue
+}
+
+function Invoke-BadgeFarm {
+  # Menu [7]: Game Variety badge helper. Loops instead of recursing.
+  while ($true) {
+    $state = Read-BadgeState
+    $busy = Test-ActivityBusy
+    $startLabel = 'Start badge run (random unused games, 15m+ each)'
+    if ($busy) { $startLabel += '  (blocked - activity already running)' }
+    $farmLabel = 'Farm all unused games (unattended overnight, 15m+ each)'
+    if ($busy) { $farmLabel += '  (blocked - activity already running)' }
+    $options = @(
+      [pscustomobject]@{ Key = '1'; Label = $startLabel; Color = $(if ($busy) { 'DarkGray' } else { 'Green' }); Enabled = $true; Value = 'start' }
+      [pscustomobject]@{ Key = '2'; Label = 'Set current badge game count'; Color = 'White'; Enabled = $true; Value = 'count' }
+      [pscustomobject]@{ Key = '3'; Label = 'Check Discord detection log'; Color = 'White'; Enabled = $true; Value = 'log' }
+      [pscustomobject]@{ Key = '4'; Label = $farmLabel; Color = $(if ($busy) { 'DarkGray' } else { 'Cyan' }); Enabled = $true; Value = 'farm' }
+      [pscustomobject]@{ Key = '0'; Label = 'Back to main menu'; Color = 'DarkGray'; Enabled = $true; Value = 'back' }
+    )
+    $choice = Select-FromMenuOptions -Options $options -Title (Get-BadgeRequirementRows -State $state) -AllowBack `
+      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{4} shortcut  |  {Left} / {B} / {Esc} back'
+    if ($null -eq $choice -or $choice -eq 'back') { return }
+    Clear-UiScreen
+    if ($choice -eq 'start') {
+      if ($busy) {
+        Write-Warn2 'An activity is already running - only one at a time.'
+        Write-Info 'Wait for it to finish, or stop it first (menu [3]).'
+        Wait-ForUserContinue
+      } else {
+        Start-BadgeRun
+      }
+    } elseif ($choice -eq 'count') {
+      Set-BadgeCount
+    } elseif ($choice -eq 'log') {
+      Show-BadgeDetectionLog
+    } elseif ($choice -eq 'farm') {
+      if ($busy) {
+        Write-Warn2 'An activity is already running - only one at a time.'
+        Write-Info 'Wait for it to finish, or stop it first (menu [3]).'
+        Wait-ForUserContinue
+      } else {
+        Start-BadgeFarmAll
+      }
+    }
+  }
+}
+
+function Start-BadgeRun {
+  # Prompt count/minutes, pick random unused detectable games, run them unattended with
+  # 30-60s gaps, then wait for a key so the summary stays readable.
+  if (Test-ActivityBusy -Warn) { Wait-ForUserContinue; return }
+
+  Clear-UiScreen
+  Write-Host 'Start Game Variety badge run' -ForegroundColor Magenta
+  Write-Host ''
+  Write-Host '  Uses random Windows-detectable games not in your spoof history, quests, or Discord log.' -ForegroundColor Gray
+  Write-Host '  Enter "all" to run every unused game unattended (no per-game prompts).' -ForegroundColor Gray
+  Write-Host '  Keep the Discord desktop app open with data personalization ON.' -ForegroundColor DarkGray
+  Write-Host ''
+
+  $wantCount = 0
+  while ($true) {
+    $raw = Read-UserText -Prompt 'How many games? (Enter = 3, "all" = every unused game; Esc / Left = back)' -AllowBack
+    if ($null -eq $raw) { return }
+    try { $wantCount = ConvertTo-BadgeGameCount -Text $raw; break }
+    catch { Write-Warn2 "$_" }
+  }
+
+  $secs = Read-BadgeMinutesPerGame
+  if ($null -eq $secs) { return }
+
+  Write-Host ''
+  Write-Info 'Picking unused games and checking Discord''s detection log...'
+  $apps = @()
+  try { $apps = @(Get-DetectableApps) } catch {
+    Write-Err2 ('Could not load Discord''s detectable games: {0}' -f $_)
+    Wait-ForUserContinue
+    return
+  }
+  if ($apps.Count -eq 0) {
+    Write-Warn2 'Discord''s detectable games list is empty.'
+    Write-Info 'Check the network/cache (data\detectable.v2.json), then try again.'
+    Wait-ForUserContinue
+    return
+  }
+  $picks = @(Get-BadgeRunPicks -Apps $apps -WantCount $wantCount)
+  if ($picks.Count -eq 0) {
+    Write-Host ''
+    Write-Warn2 'No unused Windows-detectable games left to pick.'
+    Write-Info 'Games in data\spoofed-games.json, your quests export, and Discord''s log are skipped.'
+    Write-Info 'Delete data\spoofed-games.json to reset pick history (or use menu [2] to replay a game).'
+    Wait-ForUserContinue
+    return
+  }
+
+  $state = Read-BadgeState
+  $totalSecs = [int](($picks.Count * $secs) + (45 * [Math]::Max(0, $picks.Count - 1)))
+  $summary = @(
+    ('  ' + (Get-BadgeStatusLine -State $state))
+    ('  Games: {0} x {1} + 30-60s gaps  |  about {2} total' -f $picks.Count, (Format-SecondsShort $secs), (Format-SecondsShort $totalSecs))
+  )
+  if ($wantCount -gt 0 -and $picks.Count -lt $wantCount) {
+    $summary += ('  Only {0} unused game(s) left - running {0}.' -f $picks.Count)
+  }
+  $summary += ''
+  $summary += @(Get-BadgePickNameRows -Picks $picks)
+  $summary += @(
+    ''
+    '  Unattended after starting; continues past failed starts (stops after 5 in a row).'
+    '  Controls: S skip this game | Q / Esc / Left / B stop run. Console can be minimized/moved; sleep is blocked.'
+    '  Discord desktop must stay open with data personalization ON.'
+    '  Badge counts confirm server-side: hours, sometimes 1-2 days later.'
+  )
+  if (-not (Confirm-MenuAction -Title 'Start badge run?' -Summary $summary -ConfirmLabel 'Start badge run')) {
+    Write-Info 'Cancelled.'
+    return
+  }
+
+  [void](Invoke-BadgeRunGames -Picks $picks -Seconds $secs)
+  Wait-ForUserContinue
+}
+
+function Start-BadgeFarmAll {
+  # Menu [7] > [4]: run every unused detectable game unattended (overnight friendly).
+  if (Test-ActivityBusy -Warn) { Wait-ForUserContinue; return }
+
+  Clear-UiScreen
+  Write-Host 'Farm all unused games (unattended overnight)' -ForegroundColor Magenta
+  Write-Host ''
+  Write-Host '  Runs every unused Windows-detectable game Discord recognizes, unattended.' -ForegroundColor Gray
+  Write-Host '  Each game runs 15m+ with 30-60s gaps; this console is the only visible window.' -ForegroundColor DarkGray
+  Write-Host '  Controls: S skip this game | Q / Esc / Left / B stop run. Minimize or move this console.' -ForegroundColor DarkGray
+  Write-Host '  Keep this console open; sleep is blocked while running. Locking the PC is fine.' -ForegroundColor DarkGray
+  Write-Host '  Keep Discord desktop open with data personalization ON.' -ForegroundColor DarkGray
+  Write-Host ''
+
+  $secs = Read-BadgeMinutesPerGame
+  if ($null -eq $secs) { return }
+
+  Write-Host ''
+  Write-Info 'Picking every unused game and checking Discord''s detection log...'
+  $apps = @()
+  try { $apps = @(Get-DetectableApps) } catch {
+    Write-Err2 ('Could not load Discord''s detectable games: {0}' -f $_)
+    Wait-ForUserContinue
+    return
+  }
+  if ($apps.Count -eq 0) {
+    Write-Warn2 'Discord''s detectable games list is empty.'
+    Write-Info 'Check the network/cache (data\detectable.v2.json), then try again.'
+    Wait-ForUserContinue
+    return
+  }
+  $picks = @(Get-BadgeRunPicks -Apps $apps -WantCount 0)
+  if ($picks.Count -eq 0) {
+    Write-Host ''
+    Write-Warn2 'No unused Windows-detectable games left to pick.'
+    Write-Info 'Games in data\spoofed-games.json, your quests export, and Discord''s log are skipped.'
+    Write-Info 'Delete data\spoofed-games.json to reset pick history (or use menu [2] to replay a game).'
+    Wait-ForUserContinue
+    return
+  }
+
+  $state = Read-BadgeState
+  $totalSecs = [int](($picks.Count * $secs) + (45 * [Math]::Max(0, $picks.Count - 1)))
+  $summary = @(
+    ('  ' + (Get-BadgeStatusLine -State $state))
+    ('  Games: {0} unused x {1} + 30-60s gaps  |  about {2} total' -f $picks.Count, (Format-SecondsShort $secs), (Format-SecondsShort $totalSecs))
+    '  Unattended: no per-game prompts. Continues past failed starts (stops after 5 in a row).'
+    ''
+  )
+  $summary += @(Get-BadgePickNameRows -Picks $picks)
+  $summary += @(
+    ''
+    '  Controls: S skip this game | Q / Esc / Left / B stop run.'
+    '  Single window: this console. Minimize or move it; keep it open. Sleep is blocked.'
+    '  Started but unfinished games stay in data\badge-retry.json and resume automatically next run.'
+    '  Discord desktop must stay open with data personalization ON.'
+    '  Badge counts confirm server-side: hours, sometimes 1-2 days later.'
+  )
+  if (-not (Confirm-MenuAction -Title 'Start unattended badge farm?' -Summary $summary -ConfirmLabel 'Start farming' -ConfirmColor Cyan)) {
+    Write-Info 'Cancelled.'
+    return
+  }
+
+  [void](Invoke-BadgeRunGames -Picks $picks -Seconds $secs)
+  Wait-ForUserContinue
+}
+
+function Invoke-BadgeFarmCli {
+  # Prompt-free CLI entry for -BadgeFarm. Prints the plan and summary; never pauses.
+  param([string]$CountText = '', [string]$DurationText = '')
+  try {
+    $wantCount = ConvertTo-BadgeGameCount -Text $CountText
+    $secs = ConvertTo-BadgeDurationSeconds -Text $DurationText
+  } catch {
+    Write-Err2 "$_"
+    return $null
+  }
+  if (Test-ActivityBusy -Warn) { return $null }
+  $apps = @()
+  try { $apps = @(Get-DetectableApps) } catch {
+    Write-Err2 ('Could not load Discord''s detectable games: {0}' -f $_)
+    return $null
+  }
+  if ($apps.Count -eq 0) {
+    Write-Warn2 'Discord''s detectable games list is empty.'
+    Write-Info 'Check the network/cache (data\detectable.v2.json), then try again.'
+    return $null
+  }
+  $picks = @(Get-BadgeRunPicks -Apps $apps -WantCount $wantCount)
+  if ($picks.Count -eq 0) {
+    Write-Host ''
+    Write-Warn2 'No unused Windows-detectable games left to pick.'
+    Write-Info 'Games in data\spoofed-games.json, your quests export, and Discord''s log are skipped.'
+    Write-Info 'Delete data\spoofed-games.json to reset pick history (or use menu [2] to replay a game).'
+    return $null
+  }
+  $totalSecs = [int](($picks.Count * $secs) + (45 * [Math]::Max(0, $picks.Count - 1)))
+  Write-Host ''
+  Write-Ok ('Game Variety badge farm: {0} game(s) x {1} + gaps  |  about {2} total' -f $picks.Count, (Format-SecondsShort $secs), (Format-SecondsShort $totalSecs))
+  Write-Info '  Single console window: minimize or move it; keep it open. Sleep is blocked while running.'
+  Write-Info '  Controls: S skip this game | Q / Esc / Left / B stop run. Unfinished games retry next run.'
+  Write-Host ('  {0}' -f (Get-BadgeStatusLine -State (Read-BadgeState))) -ForegroundColor DarkGray
+  Write-Host '  Discord desktop must stay open with data personalization ON.' -ForegroundColor DarkGray
+  return (Invoke-BadgeRunGames -Picks $picks -Seconds $secs)
 }
 
 function Invoke-QuestPicker {
@@ -2073,7 +3190,7 @@ function Get-MainMenuOptions {
   if ($State.Running -and $null -ne $State.Remaining) { $stopLabel = "Stop current activity  (left $(Format-SecondsShort $State.Remaining))" }
   elseif ($stoppable) { $stopLabel = 'Stop current activity' }
   else { $stopLabel = 'Stop current activity  (nothing running)' }
-  $customLabel = if ($stoppable) { 'Custom game activity (blocked — activity already running)' } else { 'Custom game activity (any game)' }
+  $customLabel = if ($stoppable) { 'Custom game activity (blocked — activity already running)' } else { 'Custom game activity (any game, @random = new)' }
   $importLabel = if ($RefreshDue) { 'Import / refresh quests  (recommended)' } else { 'Import / refresh quests' }
   $importColor = if ($RefreshDue) { 'Yellow' } else { 'White' }
   @(
@@ -2083,6 +3200,7 @@ function Get-MainMenuOptions {
     [pscustomobject]@{ Key = '4'; Label = $importLabel;              Color = $importColor; Enabled = $true;       Value = '4' }
     [pscustomobject]@{ Key = '5'; Label = 'Open tool folder';        Color = 'White';      Enabled = $true;       Value = '5' }
     [pscustomobject]@{ Key = '6'; Label = 'Credits';                 Color = 'White';      Enabled = $true;       Value = '6' }
+    [pscustomobject]@{ Key = '7'; Label = 'Game Variety badge farmer'; Color = 'Cyan';     Enabled = $true;       Value = '7' }
     [pscustomobject]@{ Key = '0'; Label = 'Exit';                    Color = 'Gray';       Enabled = $true;       Value = '0' }
   )
 }
@@ -2124,7 +3242,7 @@ function Invoke-InteractiveMenu {
   while ($true) {
     $script:OrphanCheckAt = [datetime]::MinValue   # recheck right away after any action
     $choice = Select-FromMenuOptions -OptionsScript $optionsScript -TitleScript $titleScript -AllowBack -EscapeOnlyBack `
-      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{6} shortcut  |  {Esc} exit' -SelectedValue $selected -RefreshInterval { if ($frame.State.Running) { 1000 } else { 5000 } }
+      -Footer '{Up/Down} or {W/S} move  |  {Enter} select  |  {0}-{7} shortcut  |  {Esc} exit' -SelectedValue $selected -RefreshInterval { if ($frame.State.Running) { 1000 } else { 5000 } }
     if ($null -eq $choice) { $choice = '0' }   # Esc = Exit
     $selected = [string]$choice
 
@@ -2138,6 +3256,7 @@ function Invoke-InteractiveMenu {
         '4' { Show-QuestsHelp }
         '5' { Start-Process explorer.exe $scriptBase }
         '6' { Show-Credits }
+        '7' { Invoke-BadgeFarm }
         '0' { Write-Ok 'Bye.'; return }
       }
     } catch {
@@ -2182,6 +3301,29 @@ Remove-StaleStubs
 
 if ($Stop) {
   [void](Stop-Activity)
+  return
+}
+
+if ($BadgeFarm) {
+  if ($Random -or -not [string]::IsNullOrWhiteSpace($Game)) {
+    Write-Err2 'Use -BadgeFarm on its own, not with -Random or -Game.'
+    return
+  }
+  [void](Invoke-BadgeFarmCli -CountText $BadgeCount -DurationText $Duration)
+  return
+}
+
+if (-not [string]::IsNullOrWhiteSpace($BadgeCount)) {
+  Write-Err2 '-BadgeCount only works with -BadgeFarm.'
+  return
+}
+
+if ($Random) {
+  if (-not [string]::IsNullOrWhiteSpace($Game)) {
+    Write-Err2 'Use either -Game or -Random, not both.'
+    return
+  }
+  Invoke-FreeActivity -RandomGame -DurationText $Duration
   return
 }
 

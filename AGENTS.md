@@ -21,6 +21,8 @@ Living reference. Update when conventions change. Day-to-day user docs stay in
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\DiscordGames.ps1
 pwsh -File .\DiscordGames.ps1 -Stop
 pwsh -File .\DiscordGames.ps1 -Game "Name" -Duration 15m
+pwsh -File .\DiscordGames.ps1 -BadgeFarm
+pwsh -File .\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m
 
 # Parse-check the script (BOM is UTF-8; required for non-ASCII chars to parse)
 $tokens=$null; $errs=$null
@@ -120,7 +122,7 @@ there is no console fallback. `New-ActivityExecutable` re-copies the binary on e
 
 ### HTA host UI (mshta.exe path)
 
-`Write-ActivityHostHta` generates `data\.hosts\<AppId>\activity-host.hta`.
+`Write-ActivityHostHta` generates `data\.run\activity-host.hta`.
 HTA runs in **IE's JScript engine (IE8 compat by default)** — keep these
 constraints in mind when editing:
 
@@ -152,9 +154,11 @@ Start-Process $stubExe -ArgumentList "`"$hta`"" -WindowStyle Minimized -PassThru
 
 ⚠️ Never call `ShowWindow` / `SetWindowPos` on `Process.MainWindowHandle` for the host: it is
 a hidden helper window and touching it freezes the page's timers. `Hide-ActivityWindow`
-finds the real "HTML Application Host Window Class" window instead. The page sizes itself
-with `window.resizeTo` (do not add `WINDOWSTATE="minimize"` — it makes the restored size
-huge).
+finds the real "HTML Application Host Window Class" window instead, applies
+`WS_EX_TOOLWINDOW`, clears `WS_EX_APPWINDOW`, and calls `ShowWindow(h, 7)`
+(`SW_SHOWMINNOACTIVE`). The HTA sets `SHOWINTASKBAR="no"` so the host stays off the taskbar
+and Alt+Tab. The console is the only visible/controllable window; the page sizes itself with
+`window.resizeTo` (do not add `WINDOWSTATE="minimize"` — it makes the restored size huge).
 
 ## Concurrency / lifecycle
 
@@ -169,6 +173,24 @@ huge).
   Skip/Exit buttons write flag files polled by `Wait-WithControls` (flags are checked before
   the process-exit check). Skipped / stopped runs are never marked complete. See
   [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for the full lifecycle.
+- Badge farmer (`Invoke-BadgeFarm`, menu `[7]`): `[1]` Start-BadgeRun (default 3, accepts
+  `all`/`*`/`0` = every unused game via `ConvertTo-BadgeGameCount`, 15m–2h per game via
+  `ConvertTo-BadgeDurationSeconds`), `[2]` Set-BadgeCount, `[3]` Show-BadgeDetectionLog,
+  `[4]` Start-BadgeFarmAll (unattended all unused games), `[0]` Back. Keep menu numbers stable.
+  `Get-BadgeRunPicks -WantCount` (0 = all) uses single-scan `Get-EligibleDetectableGames` and
+  excludes spoof history, quests export, completed quests and Discord detection-log names,
+  except `data\badge-retry.json` entries (skipped/stopped/failed/interrupted games).
+  `Invoke-BadgeRunGames -Picks -Seconds` is the shared unattended loop: `Add-BadgeRetry`
+  before each launch, `Start-Activity ... -IsQueue -DeferSpoofHistory`, `S` skip,
+  `Q`/Esc/Left/B stop, 30–60 s gaps (S skip-wait after 15 s), continues past per-game
+  failures and stops after 5 consecutive failures, `Test-DiscordDetectedGame` 1.5 s after
+  completion, `Add-BadgeRun` + `Add-SpoofHistory` + `Remove-BadgeRetry` only on completion,
+  `Set-BadgeKeepAwake -On $true` with reset `-On $false` in `finally`, final summary printing.
+  `Invoke-BadgeFarmCli` (`-BadgeFarm`, optional `-BadgeCount`, `-Duration` per game) is
+  prompt-free and must not call `Wait-ForUserContinue`; reject `-BadgeCount` without
+  `-BadgeFarm` and `-BadgeFarm` with `-Random`/`-Game`.
+- `Start-Activity -DeferSpoofHistory` skips `Add-SpoofHistory` at launch; normal quest/free
+  runs keep writing it at launch. Badge runs write it only when a game completes.
 
 ## Privacy / safety
 
@@ -187,6 +209,12 @@ huge).
   browser but returns an encrypted string in the desktop app (Electron
   safeStorage), and reading the token at all is unnecessary for the import
   flow. The current import method is passive Network tab observation only.
+- **Game Variety badge data is local-only.** `data\badge-state.json` (last profile
+  count entered by the user), `data\badge-runs.json` (badge-run history), and
+  `data\badge-retry.json` (unfinished game ids/names queued for retry) are user data.
+  Detection verification only parses `handleRunningGamesChange` lines
+  from `%APPDATA%\discord*\logs\renderer_js.log` (read-only, last 8 MB per
+  channel); it never reads tokens, LevelDB, DPAPI stores or calls Discord APIs.
 
 ## Quests import flow
 
@@ -229,11 +257,12 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 | Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`, `-EscapeOnlyBack`), `Write-HintRow` / `Split-KeyHint` (footer key colors), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
 | Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames` |
 | Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Remove-StaleStubs`, `Test-StubFolder`, `Resolve-SourceBinary` |
-| Launch + wait | `Start-Activity`, `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta`, `Hide-ActivityWindow` |
+| Launch + wait | `Start-Activity` (incl. `-DeferSpoofHistory`), `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta` (`SHOWINTASKBAR="no"`), `Hide-ActivityWindow` (tool window + minimize) |
 | Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
-| Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity` |
+| Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity`, `Invoke-BadgeFarm`, `Start-BadgeRun`, `Start-BadgeFarmAll`, `Invoke-BadgeRunGames`, `Invoke-BadgeFarmCli` |
 | Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds`, `Get-QuestsSummary` / `Get-QuestsStatus` (main-menu ready count + export age) |
 | Quest → game | `Resolve-QuestLaunch` (by the task's app ids; name only without ids), `Get-DetectableIndex`, `Get-QuestLaunchHint`, `Write-QuestLaunchProblem` |
+| Game Variety badge | `Get-BadgeTier`, `Test-BadgeDuration`, `ConvertTo-BadgeGameCount`, `ConvertTo-BadgeDurationSeconds`, `Get-BadgeStatusLine`, `Get-BadgeRequirementRows`, `Get-EligibleDetectableGames`, `Get-RandomDetectableGames`, `Get-BadgeRunPicks`, `Get-BadgePickNameRows`, `Read-BadgeRetry`, `Add-BadgeRetry`, `Remove-BadgeRetry`, `Set-BadgeKeepAwake`, `Read-BadgeMinutesPerGame`, `Get-DiscordLogPaths`, `ConvertFrom-DiscordGameLog`, `Read-DiscordGameLog`, `Get-DiscordDetectedGames`, `Test-DiscordDetectedGame`, `Read-BadgeState`, `Save-BadgeState`, `Read-BadgeRuns`, `Add-BadgeRun`, `Invoke-BadgeFarm`, `Start-BadgeRun`, `Start-BadgeFarmAll`, `Invoke-BadgeRunGames`, `Invoke-BadgeFarmCli`, `Set-BadgeCount`, `Show-BadgeDetectionLog` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |
 | Header banner | `New-BannerRows`, `Write-ConsoleRow`, `Format-ConsoleHyperlink` |
