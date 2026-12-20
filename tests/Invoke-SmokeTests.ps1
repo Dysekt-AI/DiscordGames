@@ -1180,9 +1180,11 @@ try {
     assets = @([pscustomobject]@{ name = 'DiscordGames-1.4.0-update-win-x64.zip'; browser_download_url = $updateUrl; digest = $updDigest })
   }
   $script:autoUpdateDownloads = 0
-  $autoCopy = { param([string]$Url, [string]$OutFile) $script:autoUpdateDownloads++; Copy-Item -LiteralPath $updZip -Destination $OutFile -Force }
+  $script:autoUpdateLastUrl = ''
+  $autoCopy = { param([string]$Url, [string]$OutFile) $script:autoUpdateDownloads++; $script:autoUpdateLastUrl = $Url; Copy-Item -LiteralPath $updZip -Destination $OutFile -Force }
   $updResult = Invoke-DiscordGamesUpdate -AppRoot $updApp -Release $mockRelease -Architecture 'x64' -DownloadAction $autoCopy -Quiet
   Assert-Equal $updResult.Status 'updated' 'auto-update reports updated status'
+  Assert-True ($script:autoUpdateLastUrl -match '\?dgcb=[0-9a-f]{32}$') 'update download uses a unique cache-busting query'
   Assert-Equal $updResult.From '1.2.0' 'auto-update reports the installed version'
   Assert-Equal $updResult.To '1.4.0' 'auto-update reports the new version'
   Assert-Equal (Get-InstalledAppVersion -AppRoot $updApp).ToString() '1.4.0' 'app VERSION is updated'

@@ -267,13 +267,17 @@ function Invoke-DiscordGamesUpdate {
     if (-not $Quiet) {
       Write-Host ("  Updating Discord Games {0} -> {1}..." -f $current, $latest) -ForegroundColor Cyan
     }
+    # Unique query avoids Windows PowerShell/WinINet serving a stale cached asset.
+    $downloadUrl = [string]$asset.browser_download_url
+    $separator = if ($downloadUrl.Contains('?')) { '&' } else { '?' }
+    $downloadUrl = $downloadUrl + $separator + 'dgcb=' + [guid]::NewGuid().ToString('N')
     if ($null -ne $DownloadAction) {
-      & $DownloadAction ([string]$asset.browser_download_url) $zipPath
+      & $DownloadAction $downloadUrl $zipPath
     } else {
       $oldProgress = $ProgressPreference
       try {
         $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri ([string]$asset.browser_download_url) -OutFile $zipPath -UseBasicParsing -TimeoutSec 300
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 300
       } finally {
         $ProgressPreference = $oldProgress
       }
