@@ -135,7 +135,15 @@ function Test-FileSha256 {
   if ([string]::IsNullOrWhiteSpace($Digest)) { return $true }
   $match = [regex]::Match($Digest.Trim(), '^sha256:([0-9a-fA-F]{64})$')
   if (-not $match.Success) { throw "Unsupported release asset digest: $Digest" }
-  $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $hashBytes = $sha.ComputeHash($stream)
+    $actual = ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
   return ($actual -eq $match.Groups[1].Value.ToLowerInvariant())
 }
 

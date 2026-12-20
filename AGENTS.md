@@ -226,7 +226,7 @@ and Alt+Tab. The console is the only visible/controllable window; the page sizes
 
 ## Privacy / safety
 
-- Release packages from v1.3.0 onward include `app\AutoUpdate.ps1` + `app\VERSION`; `Start Discord Games.cmd` runs Windows PowerShell on the updater before bundled pwsh starts. Updates check GitHub `releases/latest`, verify SHA-256 when supplied, reject unsafe ZIP paths, confirm staged scripts parse and match the release version, preserve `Your_Quests.json*`, `data\`, `Games\`, `runtime\` and `*.json.bak`, and write `app\VERSION` last. Update failures fall through to the installed app. Source checkouts do not auto-update; installs older than v1.3.0 need one manual update.
+- Release packages from v1.3.0 onward include `app\AutoUpdate.ps1` + `app\VERSION`; `Start Discord Games.cmd` runs Windows PowerShell on the updater in a nested `setlocal` with `PSModulePath` cleared (a parent PowerShell 7 module path breaks 5.1 autoloading), before bundled pwsh starts. Updates check GitHub `releases/latest`, verify SHA-256 when supplied, reject unsafe ZIP paths, confirm staged scripts parse and match the release version, preserve `Your_Quests.json*`, `data\`, `Games\`, `runtime\` and `*.json.bak`, and write `app\VERSION` last. Update failures fall through to the installed app. Source checkouts do not auto-update; installs older than v1.3.0 need one manual update.
 - No Discord token in repo or runtime. Public network calls are Discord
   `applications/detectable` for app matching and GitHub Releases for update checks/downloads;
   no user data is sent.

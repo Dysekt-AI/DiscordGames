@@ -41,7 +41,11 @@ if not exist "%PS_EXE%" (
 rem Release packages update themselves from GitHub Releases before the bundled app starts.
 if exist "%APP_DIR%\AutoUpdate.ps1" (
   if exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" (
+    rem Isolate Windows PowerShell 5.1 from a parent PSModulePath containing PowerShell 7 modules.
+    setlocal
+    set "PSModulePath="
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%APP_DIR%\AutoUpdate.ps1"
+    endlocal
   )
 )
 

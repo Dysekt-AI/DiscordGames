@@ -66,7 +66,7 @@ First run (`Initialize-Workspace`) creates `data\`, `Games\`, and a `{ "quests":
 
 ## Auto-updates
 
-Starting with v1.3.0, release packages include `app\AutoUpdate.ps1` and `app\VERSION`; source checkouts do not. `Start Discord Games.cmd` runs the updater with Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) **before** starting the bundled `pwsh`, so no application executable or runtime DLL is locked while files are replaced. Installs from v1.2.0 or older have no pre-launch updater and need one manual download of v1.3.0.
+Starting with v1.3.0, release packages include `app\AutoUpdate.ps1` and `app\VERSION`; source checkouts do not. `Start Discord Games.cmd` runs the updater with Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) in a scope with a clean `PSModulePath` **before** starting the bundled `pwsh`, so no application executable or runtime DLL is locked while files are replaced and PowerShell 7 modules from a parent terminal cannot break Windows PowerShell 5.1 autoloading. Installs from v1.2.0 or older have no pre-launch updater and need one manual download of v1.3.0.
 
 1. `AutoUpdate.ps1` reads the installed `app\VERSION`, queries `https://api.github.com/repos/Dysekt-AI/DiscordGames/releases/latest` with a `DiscordGames-AutoUpdate` User-Agent and compares semver. Offline, rate-limited or malformed API responses exit 0 silently so the current version starts normally.
 2. If the release tag is newer, it selects `DiscordGames-<version>-update-win-<arch>.zip` (small app/docs updater asset), falling back to the full `DiscordGames-<version>-win-<arch>.zip` when no update asset exists. Only HTTPS `github.com` asset URLs under `Dysekt-AI/DiscordGames/releases/download/` are accepted.
