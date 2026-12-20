@@ -1102,6 +1102,66 @@ try {
   Assert-Equal $gapSkip 'skip' 'skip after the floor ends the gap wait early'
   Clear-RunFlags
 
+  Write-Host 'Legacy folder migration'
+  $legacyPkg = Join-Path $tmp 'legacy-pkg'
+  $legacyApp = Join-Path $legacyPkg 'app'
+  New-Item -ItemType Directory -Force -Path (Join-Path $legacyApp 'data'), (Join-Path $legacyPkg 'data\.run'), (Join-Path $legacyPkg 'data\sub'), (Join-Path $legacyPkg 'Games\Old') | Out-Null
+  Set-Content -LiteralPath (Join-Path $legacyPkg 'Start Discord Games.cmd') -Value '@echo off'
+  $legacyExport = '{"quests":[{"id":"1"}]}'
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'Your_Quests.json'), $legacyExport)
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'Your_Quests.json.bak'), 'old bak')
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'data\spoofed-games.json'), 'legacy spoof')
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'data\badge-state.json'), 'legacy badge')
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'data\sub\nested.json'), 'nested')
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'data\.run\active.json'), 'old run')
+  [IO.File]::WriteAllText((Join-Path $legacyApp 'data\badge-state.json'), 'new badge')
+  $appQuests = Join-Path $legacyApp 'Your_Quests.json'
+  # Placeholder written by Initialize-Workspace on a first launch before migration.
+  [IO.File]::WriteAllText($appQuests, "{`n  `"quests`": []`n}`n")
+  $mig = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath $appQuests
+  Assert-Equal ([IO.File]::ReadAllText($appQuests)) $legacyExport 'legacy export replaces the empty placeholder'
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $legacyPkg 'Your_Quests.json'))) 'legacy export is moved, not copied'
+  Assert-Equal ([IO.File]::ReadAllText("$appQuests.bak")) 'old bak' 'legacy export backup is moved'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $legacyApp 'data\spoofed-games.json'))) 'legacy spoof' 'legacy state files move into app\data'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $legacyApp 'data\sub\nested.json'))) 'nested' 'nested legacy data keeps its relative path'
+  Assert-Equal ([IO.File]::ReadAllText((Join-Path $legacyApp 'data\badge-state.json'))) 'new badge' 'existing app data is never overwritten'
+  Assert-True (Test-Path -LiteralPath (Join-Path $legacyPkg 'data\badge-state.json')) 'a conflicting legacy file stays in place'
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $legacyApp 'data\.run'))) 'old run state is not migrated'
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $legacyPkg 'data\sub'))) 'emptied legacy folders are removed'
+  Assert-True (Test-Path -LiteralPath (Join-Path $legacyPkg 'Games\Old')) 'legacy Games folder with content is left alone'
+  Assert-Equal $mig.Moved.Count 4 'migration reports each moved item'
+  $mig2 = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath $appQuests
+  Assert-Equal $mig2.Moved.Count 0 'migration is idempotent'
+  Remove-Item -LiteralPath (Join-Path $legacyPkg 'Games\Old') -Force
+  $null = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath $appQuests
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $legacyPkg 'Games'))) 'an empty legacy Games folder is removed'
+
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'Your_Quests.json'), '{"quests":[{"id":"9"}]}')
+  $null = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath $appQuests
+  Assert-Equal ([IO.File]::ReadAllText($appQuests)) $legacyExport 'a real app export is never replaced'
+  Remove-Item -LiteralPath (Join-Path $legacyPkg 'Your_Quests.json') -Force
+
+  Remove-Item -LiteralPath $appQuests -Force
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'quests.json'), $legacyExport)
+  $null = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath $appQuests
+  Assert-Equal ([IO.File]::ReadAllText($appQuests)) $legacyExport 'old quests.json name migrates to Your_Quests.json'
+
+  [IO.File]::WriteAllText((Join-Path $legacyPkg 'quests.json'), $legacyExport)
+  Remove-Item -LiteralPath $appQuests -Force
+  $null = Move-LegacyUserData -AppRoot $legacyApp -QuestsPath ''
+  Assert-True (-not (Test-Path -LiteralPath $appQuests)) 'a custom -QuestsFile skips export migration'
+
+  # Source checkouts and folders without the release launcher are never touched.
+  $srcRoot = Join-Path $tmp 'legacy-src'
+  New-Item -ItemType Directory -Force -Path (Join-Path $srcRoot 'data') | Out-Null
+  Set-Content -LiteralPath (Join-Path $srcRoot 'Start Discord Games.cmd') -Value '@echo off'
+  [IO.File]::WriteAllText((Join-Path $srcRoot 'data\x.json'), 'x')
+  Assert-Equal (Move-LegacyUserData -AppRoot $srcRoot -QuestsPath (Join-Path $srcRoot 'Your_Quests.json')).Moved.Count 0 'source checkout root is not migrated'
+  $noLauncher = Join-Path $tmp 'legacy-nolauncher'
+  New-Item -ItemType Directory -Force -Path (Join-Path $noLauncher 'app'), (Join-Path $noLauncher 'data') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $noLauncher 'data\x.json'), 'x')
+  Assert-Equal (Move-LegacyUserData -AppRoot (Join-Path $noLauncher 'app')).Moved.Count 0 'an app folder without the release launcher is not migrated'
+
   Write-Host 'Auto-update'
   Assert-Equal $script:AppVersion ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim() 'app reads the release VERSION file'
   . (Join-Path $repo 'tools\AutoUpdate.ps1')

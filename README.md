@@ -162,7 +162,7 @@ Yes. Don’t share your filled-in `Your_Quests.json` (account-linked). Everyone 
 
 **How do updates work?**
 
-Starting with v1.3.1, extracted release packages check GitHub Releases each time **`Start Discord Games.cmd`** runs. If a newer version exists, the small update package is downloaded and installed before the app starts, and the version appears in the window title/banner. Quest exports, `data\`, `Games\` and the bundled PowerShell runtime are preserved. If GitHub is unreachable or an update fails, the current version starts normally. Installs from v1.2.0 or older need one manual download of v1.3.1; later releases install automatically. Source checkouts do not auto-update — use `git pull`.
+Starting with v1.3.1, extracted release packages check GitHub Releases each time **`Start Discord Games.cmd`** runs. If a newer version exists, the small update package is downloaded and installed before the app starts, and the version appears in the window title/banner. Quest exports, `data\`, `Games\` and the bundled PowerShell runtime are preserved. If GitHub is unreachable or an update fails, the current version starts normally. Installs from v1.2.0 or older need one manual download: extract the new release ZIP over the old folder. On first launch the old `Your_Quests.json` (or `quests.json`), its `.bak` and `data\` move into `app\` without overwriting anything there, and the old `Launch.cmd` is replaced by a forwarder to `Start Discord Games.cmd`, so existing shortcuts keep working. Later releases install automatically. Source checkouts do not auto-update — use `git pull`.
 
 **Using a source checkout?** (optional)
 
@@ -238,7 +238,8 @@ small `DiscordGames-<version>-update-win-<arch>.zip` asset (or the full release 
 fallback), replace app files and `README.md`, then open the new version immediately. Your
 `Your_Quests.json`, `data\`, `Games\`, `*.json.bak` backups and bundled runtime are never
 overwritten by an update. Offline launches and failed checks continue with the installed
-version. Auto-updates begin with v1.3.1: users on v1.2.0 or older must download v1.3.1 once,
+version. Auto-updates begin with v1.3.1: users on v1.2.0 or older download the release once and
+extract it over their old folder (their quests and data\ move into pp\ on first launch),
 then later releases update automatically. Source checkouts are not auto-updated.
 
 ## Building a release ZIP

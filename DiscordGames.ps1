@@ -88,7 +88,8 @@ if (Test-Path -LiteralPath $appVersionFile -PathType Leaf) {
 $DataRoot = Join-Path $scriptBase 'data'
 $DefaultGamesRoot = [string]::IsNullOrWhiteSpace($GamesRoot)
 if ($DefaultGamesRoot) { $GamesRoot = Join-Path $scriptBase 'Games' }
-if ([string]::IsNullOrWhiteSpace($QuestsFile)) { $QuestsFile = Join-Path $scriptBase 'Your_Quests.json' }
+$DefaultQuestsFile = [string]::IsNullOrWhiteSpace($QuestsFile)
+if ($DefaultQuestsFile) { $QuestsFile = Join-Path $scriptBase 'Your_Quests.json' }
 # Absolute once, so .NET calls and paths saved in active.json agree with the cmdlets.
 $GamesRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($GamesRoot)
 $QuestsFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($QuestsFile)
@@ -3575,6 +3576,94 @@ function Invoke-InteractiveMenu {
   }
 }
 
+function Get-QuestsFileCount {
+  # Quest count in an export file; -1 when it can't be read (treat as user content).
+  param([Parameter(Mandatory)][string]$Path)
+  try {
+    $obj = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $quests = $obj.quests
+    if ($null -eq $quests) { return 0 }
+    return @($quests).Count
+  } catch { return -1 }
+}
+
+function Move-LegacyUserData {
+  # v1.2.0 and older kept Your_Quests.json and data\ next to Launch.cmd; release packages
+  # read them from app\. When a new release is extracted over an old folder, move that
+  # data into app\. Never overwrites: an existing app\ file wins, except the empty
+  # placeholder export. data\.run (old run state) and Games\ (disposable stubs) stay put.
+  param(
+    [Parameter(Mandatory)][string]$AppRoot,
+    [string]$QuestsPath = ''
+  )
+  $moved = New-Object System.Collections.Generic.List[string]
+  $result = [pscustomobject]@{ Moved = $moved }
+  $AppRoot = $AppRoot.TrimEnd('\', '/')
+  if ((Split-Path -Leaf $AppRoot) -ne 'app') { return $result }
+  $packageRoot = Split-Path -Parent $AppRoot
+  if ([string]::IsNullOrWhiteSpace($packageRoot) -or
+      -not (Test-Path -LiteralPath (Join-Path $packageRoot 'Start Discord Games.cmd') -PathType Leaf)) {
+    return $result
+  }
+
+  if (-not [string]::IsNullOrWhiteSpace($QuestsPath)) {
+    $legacyQuests = Join-Path $packageRoot 'Your_Quests.json'
+    # Versions before Your_Quests.json also accepted quests.json.
+    if (-not (Test-Path -LiteralPath $legacyQuests -PathType Leaf)) { $legacyQuests = Join-Path $packageRoot 'quests.json' }
+    if (Test-Path -LiteralPath $legacyQuests -PathType Leaf) {
+      $replace = $true
+      if (Test-Path -LiteralPath $QuestsPath -PathType Leaf) {
+        $replace = ((Get-QuestsFileCount -Path $QuestsPath) -eq 0) -and ((Get-QuestsFileCount -Path $legacyQuests) -ne 0)
+        if ($replace) { [IO.File]::Delete($QuestsPath) }
+      }
+      if ($replace) {
+        [IO.File]::Move($legacyQuests, $QuestsPath)
+        $moved.Add((Split-Path -Leaf $legacyQuests))
+      }
+    }
+    $legacyBak = Join-Path $packageRoot 'Your_Quests.json.bak'
+    $bak = $QuestsPath + '.bak'
+    if ((Test-Path -LiteralPath $legacyBak -PathType Leaf) -and -not (Test-Path -LiteralPath $bak)) {
+      [IO.File]::Move($legacyBak, $bak)
+      $moved.Add('Your_Quests.json.bak')
+    }
+  }
+
+  $legacyData = Join-Path $packageRoot 'data'
+  if (Test-Path -LiteralPath $legacyData -PathType Container) {
+    $appData = Join-Path $AppRoot 'data'
+    $prefix = (Get-Item -LiteralPath $legacyData).FullName.TrimEnd('\') + '\'
+    $files = @(Get-ChildItem -LiteralPath $legacyData -Recurse -Force -File -ErrorAction SilentlyContinue)
+    foreach ($file in $files) {
+      $relative = $file.FullName.Substring($prefix.Length)
+      if ($relative -like '.run\*') { continue }
+      $destination = Join-Path $appData $relative
+      if (Test-Path -LiteralPath $destination) { continue }
+      try {
+        $destinationDir = Split-Path -Parent $destination
+        if (-not (Test-Path -LiteralPath $destinationDir)) { New-Item -ItemType Directory -Force -Path $destinationDir | Out-Null }
+        [IO.File]::Move($file.FullName, $destination)
+        $moved.Add("data\$relative")
+      } catch {}
+    }
+    # Drop the old folders that are now empty, deepest first.
+    $dirs = @(Get-ChildItem -LiteralPath $legacyData -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+      Sort-Object { $_.FullName.Length } -Descending)
+    foreach ($dir in ($dirs + @(Get-Item -LiteralPath $legacyData))) {
+      if (-not (Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
+  # An empty old Games\ folder is just clutter; one with stubs is left for the user.
+  $legacyGames = Join-Path $packageRoot 'Games'
+  if ((Test-Path -LiteralPath $legacyGames -PathType Container) -and
+      -not (Get-ChildItem -LiteralPath $legacyGames -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $legacyGames -Force -ErrorAction SilentlyContinue
+  }
+  return $result
+}
+
 function Initialize-Workspace {
   # First run: create data\ and Games\, and an empty Your_Quests.json placeholder if missing.
   foreach ($d in $DataRoot, $GamesRoot) {
@@ -3610,6 +3699,13 @@ if ($cliError) {
 
 $windowTitle = if ($script:AppVersion) { "Discord Games v$($script:AppVersion)" } else { 'Discord Games' }
 try { $Host.UI.RawUI.WindowTitle = $windowTitle } catch {}
+# A release extracted over a v1.2.0-or-older folder: bring the old quests and progress into app\.
+try {
+  $legacyQuestsPath = if ($DefaultQuestsFile) { $QuestsFile } else { '' }
+  $null = Move-LegacyUserData -AppRoot $scriptBase -QuestsPath $legacyQuestsPath
+} catch {
+  Write-Warn2 ('Could not move data from the old folder layout: {0}' -f $_.Exception.Message)
+}
 Initialize-Workspace
 Ensure-ConsoleLayout
 if (-not $Compact) { $script:BannerRows = New-BannerRows }

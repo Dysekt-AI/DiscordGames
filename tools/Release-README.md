@@ -14,8 +14,11 @@ if Discord isn't counting.
 
 Release packages from v1.3.1 onward update themselves from GitHub Releases when
 launched. Your quests, local data, games and bundled runtime stay untouched.
-Offline launches just start the installed version. Installs from v1.2.0 or older
-need one manual download of v1.3.1; later releases update automatically.
+Offline launches just start the installed version.
+
+Upgrading from v1.2.0 or older: extract this ZIP over your old folder. On first
+launch your quests and saved progress move into `app` automatically, and the old
+`Launch.cmd` now opens **Start Discord Games.cmd**. Later releases update automatically.
 
 Runs include a 30-second safety buffer, with 30–60 seconds between games.
 A finished run does not verify Discord completion—check progress in Discord.

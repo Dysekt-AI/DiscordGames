@@ -69,6 +69,8 @@ try {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AutoUpdate.ps1') -Destination (Join-Path $appRoot 'AutoUpdate.ps1')
   Copy-Item -LiteralPath (Join-Path $repoRoot 'VERSION') -Destination (Join-Path $appRoot 'VERSION')
   Copy-Item -LiteralPath (Join-Path $repoRoot 'Start Discord Games.cmd') -Destination $packageRoot
+  # Extracting over a v1.2.0-or-older folder replaces its Launch.cmd with this forwarder.
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Launch.cmd') -Destination (Join-Path $packageRoot 'Launch.cmd')
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Release-README.md') -Destination (Join-Path $packageRoot 'README.md')
 
   New-Item -ItemType Directory -Force -Path $updateAppRoot | Out-Null
