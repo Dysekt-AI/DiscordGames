@@ -48,6 +48,31 @@ try {
     Assert-Equal (ConvertTo-DurationSeconds (Format-SecondsShort $s)) $s "Format-SecondsShort round-trips $s"
   }
 
+  Write-Host 'JSON helpers'
+  Assert-Equal (@(ConvertFrom-JsonText -Text '[]')).Count 0 'empty JSON array flattens to zero items'
+  Assert-Equal (@(ConvertFrom-JsonText -Text '[{"id":"1"},{"id":"2"}]')).Count 2 'JSON array flattens to its items on 5.1 and 7'
+  Assert-Equal (@(ConvertFrom-JsonText -Text '{"id":"1"}')).Count 1 'single JSON object stays one item'
+  Assert-Equal (@(ConvertFrom-JsonText -Text '   ')).Count 0 'blank JSON text is zero items'
+  $origDetectableApps = $script:DetectableApps
+  $origDetectableAt = $script:DetectableAt
+  $detectableCachePath = Join-Path $DataRoot 'detectable.v2.json'
+  $hadDetectableCache = Test-Path -LiteralPath $detectableCachePath
+  $origDetectableCache = if ($hadDetectableCache) { Get-Content -LiteralPath $detectableCachePath -Raw } else { $null }
+  try {
+    if (-not (Test-Path -LiteralPath $DataRoot)) { New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null }
+    $script:DetectableApps = $null
+    $script:DetectableAt = $null
+    Set-Content -LiteralPath $detectableCachePath -Value '[{"id":"8801","name":"Cache One","aliases":[],"executables":[{"name":"win64/one.exe","os":"win32","is_launcher":false}]},{"id":"8802","name":"Cache Two","aliases":[],"executables":[{"name":"win64/two.exe","os":"win32","is_launcher":false}]}]' -Encoding UTF8
+    $loadedCache = @(Get-DetectableApps)
+    Assert-Equal $loadedCache.Count 2 'fresh detectable cache loads each app as its own item'
+    Assert-Equal $loadedCache[0].name 'Cache One' 'cached detectable app keeps its name'
+  } finally {
+    $script:DetectableApps = $origDetectableApps
+    $script:DetectableAt = $origDetectableAt
+    if ($hadDetectableCache) { Set-Content -LiteralPath $detectableCachePath -Value $origDetectableCache -Encoding UTF8 }
+    else { Remove-Item -LiteralPath $detectableCachePath -Force -ErrorAction SilentlyContinue }
+  }
+
   Write-Host 'Games'
   $exes = @(
     [pscustomobject]@{ name = 'launcher.exe'; os = 'win32'; is_launcher = $true }
@@ -142,6 +167,10 @@ try {
   Assert-True (-not $early.Detected) 'a detection before the run started does not count'
   $byName = Test-DiscordDetectedGame -GameName 'Golf With Your Friends' -StartedAt ([datetime]'2026-12-19 23:08:00') -Lines $logLines
   Assert-True $byName.Detected 'game name fallback matches a session start line'
+  $byDefaultStart = Test-DiscordDetectedGame -GameName 'Golf With Your Friends' -Lines $logLines
+  Assert-True $byDefaultStart.Detected 'omitted start time defaults to MinValue and still detects'
+  $byMinStart = Test-DiscordDetectedGame -GameName 'Golf With Your Friends' -StartedAt ([datetime]::MinValue) -Lines $logLines
+  Assert-True $byMinStart.Detected 'explicit MinValue start time does not underflow'
 
   Save-BadgeState -Count 24
   $bs = Read-BadgeState
@@ -150,6 +179,15 @@ try {
   Save-BadgeState -Count 100
   Assert-Equal (Get-BadgeStatusLine -State (Read-BadgeState)) 'Badge: 100 game(s) - Universalist (max tier)' 'status line shows max tier'
   Assert-Equal (Get-BadgeStatusLine -State ([pscustomobject]@{ Count = 0; HasCount = $false })) 'Badge: count not set - use "Set current badge game count"' 'unset badge count prompt'
+
+  Write-Host 'State writes'
+  $jsonDir = Join-Path $tmp 'json-atomic'
+  $jsonPath = Join-Path $jsonDir 'state.json'
+  Save-Json -Path $jsonPath -Object ([pscustomobject]@{ version = 1; items = @('a') })
+  Save-Json -Path $jsonPath -Object ([pscustomobject]@{ version = 2; items = @('b') })
+  $savedState = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+  Assert-True ($savedState.version -eq 2 -and $savedState.items[0] -eq 'b') 'Save-Json atomically replaces existing state'
+  Assert-Equal @(Get-ChildItem -LiteralPath $jsonDir -Force -Filter '*.tmp').Count 0 'Save-Json leaves no temp files behind'
   $badgeText = @(ConvertTo-TitleRows (Get-BadgeRequirementRows -State $bs) | ForEach-Object { $_.Text }) -join "`n"
   Assert-True ($badgeText -match 'personalize my Discord experience') 'badge menu states the Discord personalization requirement'
   Assert-True ($badgeText -match '10-15 minutes') 'badge menu states the per-game duration requirement'
@@ -166,6 +204,8 @@ try {
 
   Write-Host 'Badge bulk parser'
   Assert-Equal (ConvertTo-BadgeGameCount '') 3 'blank game count defaults to 3'
+  Assert-Equal (ConvertTo-BadgeGameCount '' -DefaultCount 0) 0 'blank CLI game count defaults to every unused game'
+  Assert-Equal (ConvertTo-BadgeGameCount 'all' -DefaultCount 0) 0 'explicit all still means every unused game'
   Assert-Equal (ConvertTo-BadgeGameCount 'all') 0 'all means every unused game'
   Assert-Equal (ConvertTo-BadgeGameCount '*') 0 'star means every unused game'
   Assert-Equal (ConvertTo-BadgeGameCount '0') 0 '0 means every unused game'
@@ -234,11 +274,20 @@ try {
     $allPicks = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 0)
     $pickIds = @($allPicks | ForEach-Object { $_.App.id } | Sort-Object)
     Assert-Equal ($pickIds -join ',') '6004,6005,6006,6007' 'all-unused picks skip history/quests/log but keep retry-queued games'
-    Assert-Equal (@(Get-BadgeRunPicks -Apps $pickApps -WantCount 2).Count) 2 'limited badge picks honor the requested count'
+    Assert-Equal (@($allPicks | Select-Object -First 2 | ForEach-Object { $_.App.id }) -join ',') '6004,6005' 'retry-queued games are chosen first in queue order'
+    $limited2 = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 2)
+    Assert-Equal (@($limited2 | ForEach-Object { $_.App.id }) -join ',') '6004,6005' 'limited badge picks take retry-queued games first in queue order'
+    $limited1 = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 1)
+    Assert-Equal (@($limited1 | ForEach-Object { $_.App.id }) -join ',') '6004' 'a single badge pick takes the first retry entry'
+    $limited3 = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 3)
+    Assert-True ($limited3.Count -eq 3 -and (@($limited3[0].App.id, $limited3[1].App.id) -join ',') -eq '6004,6005' -and ($limited3[2].App.id -eq '6006' -or $limited3[2].App.id -eq '6007')) 'limited picks fill remaining slots with fresh eligible games'
     [void](Remove-BadgeRetry -AppId '6004')
     [void](Remove-BadgeRetry -AppId '6005')
     $afterIds = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 0 | ForEach-Object { $_.App.id } | Sort-Object)
     Assert-Equal ($afterIds -join ',') '6006,6007' 'games no longer in the retry queue are excluded again after being logged'
+    [void](Add-BadgeRetry -AppId '6004' -Name 'Stale Queue Name')
+    $staleIds = @(Get-BadgeRunPicks -Apps $pickApps -WantCount 0 | ForEach-Object { $_.App.id } | Sort-Object)
+    Assert-Equal ($staleIds -join ',') '6004,6006,6007' 'a queued app id stays eligible even when its retry name is stale'
   } finally {
     Set-Item -Path function:Get-SpoofExclusions -Value $realSpoofEx
     Set-Item -Path function:Get-DiscordDetectedGames -Value $realDetectedFn
@@ -532,10 +581,31 @@ try {
     $nextLease.Lock.Dispose()
   }
 
+  Write-Host 'Badge keep-awake'
+  $realKeepAwakeNative = ${function:Invoke-BadgeKeepAwakeNative}
+  try {
+    function Invoke-BadgeKeepAwakeNative {
+      param([bool]$On = $false)
+      if ($script:awakeProbe.Throw) { throw 'native unavailable' }
+      return [pscustomobject]@{ Ok = [bool]$script:awakeProbe.Ok; LastError = [int]$script:awakeProbe.LastError }
+    }
+    $script:awakeProbe = @{ Ok = $true; LastError = 0; Throw = $false }
+    Assert-True (Set-BadgeKeepAwake -On $true) 'keep-awake succeeds when SetThreadExecutionState succeeds'
+    $script:awakeProbe = @{ Ok = $false; LastError = 5; Throw = $false }
+    $awakeFailOut = @(& { $script:awakeFailRet = Set-BadgeKeepAwake -On $true } 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+    Assert-True (-not $script:awakeFailRet -and $awakeFailOut -match 'Win32 error 5' -and $awakeFailOut -match 'enable') 'keep-awake failure returns false and warns with the Win32 error'
+    $script:awakeProbe = @{ Ok = $false; LastError = 0; Throw = $true }
+    $awakeThrowOut = @(& { $script:awakeThrowRet = Set-BadgeKeepAwake -On $false } 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+    Assert-True (-not $script:awakeThrowRet -and $awakeThrowOut -match 'native unavailable' -and $awakeThrowOut -match 'reset') 'keep-awake native exception is reported as a warning'
+  } finally {
+    Set-Item -Path function:Invoke-BadgeKeepAwakeNative -Value $realKeepAwakeNative
+    Remove-Variable -Name awakeProbe, awakeFailRet, awakeThrowRet -Scope Script -ErrorAction SilentlyContinue
+  }
+
   Write-Host 'Badge unattended flow'
   $flowFns = @('Test-ActivityBusy', 'Get-DetectableApps', 'Get-BadgeRunPicks', 'Start-Activity',
     'Wait-WithControls', 'Stop-Activity', 'Test-DiscordDetectedGame', 'Set-BadgeKeepAwake',
-    'Wait-ForUserContinue', 'Clear-UiScreen')
+    'Wait-ForUserContinue', 'Clear-UiScreen', 'Add-BadgeRun', 'Add-SpoofHistory', 'Remove-BadgeRetry')
   $savedFns = @{}
   foreach ($fn in $flowFns) { $savedFns[$fn] = (Get-Item -Path "function:$fn").ScriptBlock }
   $hadSleepFn = [bool](Get-Item -Path 'function:Start-Sleep' -ErrorAction SilentlyContinue)
@@ -551,7 +621,8 @@ try {
     function Set-BadgeKeepAwake {
       param([bool]$On = $false)
       $script:flowAwake += $(if ($On) { 'on' } else { 'off' })
-      return $true
+      if ($On -and $script:flowAwakeThrow) { throw 'keep-awake unavailable' }
+      return [bool]$script:flowAwakeOk
     }
     function Get-BadgeRunPicks {
       param([object[]]$Apps = @(), [int]$WantCount = 3)
@@ -599,6 +670,7 @@ try {
     $script:flowWaits = @(); $script:flowGaps = 0; $script:flowStops = 0
     $script:flowDetect = @(); $script:flowPaused = $false; $script:flowWant = -1
     $script:flowResultMap = @{ 'Skip Game' = 'skip' }
+    $script:flowAwakeOk = $true; $script:flowAwakeThrow = $false
     $script:flowPicks = $initialFlowPicks
     $flowOut = @(& { Invoke-BadgeFarmCli -CountText 'all' -DurationText '15m' } 6>&1)
     $summary = @($flowOut | Where-Object { $null -ne $_.PSObject.Properties['Completed'] } | Select-Object -First 1)
@@ -649,6 +721,55 @@ try {
     Assert-True ($null -eq $bad -and $script:flowStarts.Count -eq 0) 'invalid badge count returns an error without launching'
     $bad2 = Invoke-BadgeFarmCli -CountText 'all' -DurationText '0' 6>$null
     Assert-True ($null -eq $bad2 -and $script:flowStarts.Count -eq 0) 'open-ended badge duration is rejected by the CLI'
+    $savedFlowPicks = $script:flowPicks
+    $script:flowWant = -1
+    $script:flowPicks = @()
+    $blankSummary = Invoke-BadgeFarmCli -CountText '' -DurationText '15m' 6>$null
+    Assert-True ($null -eq $blankSummary -and $script:flowWant -eq 0 -and $script:flowStarts.Count -eq 0) 'CLI blank badge count requests every unused game'
+    $script:flowPicks = $savedFlowPicks
+
+    # Keep-awake failures (false return or thrown) must not stop the run or reset state that was never set.
+    foreach ($awakeMode in 'false', 'throw') {
+      Remove-Item -LiteralPath $BadgeRetryFile, $BadgeRunsFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
+      $script:flowAwake = @(); $script:flowStarts = @(); $script:flowDefer = @()
+      $script:flowWaits = @(); $script:flowGaps = 0; $script:flowStops = 0
+      $script:flowDetect = @(); $script:flowResultMap = @{}
+      $script:flowPicks = @($initialFlowPicks[0])
+      $script:flowAwakeOk = $false
+      $script:flowAwakeThrow = ($awakeMode -eq 'throw')
+      $script:flowAwakeSummary = $null
+      $null = & { $script:flowAwakeSummary = Invoke-BadgeFarmCli -CountText '1' -DurationText '15m' } 6>$null
+      Assert-True ($null -ne $script:flowAwakeSummary -and $script:flowAwakeSummary.Completed -eq 1) "run continues when keep-awake fails ($awakeMode)"
+      Assert-Equal ($script:flowAwake -join ',') 'on' "keep-awake is not reset when enabling it failed ($awakeMode)"
+    }
+    $script:flowAwakeOk = $true; $script:flowAwakeThrow = $false
+
+    # Failures after a game finishes (log check, history, spoof history, retry clear) are isolated:
+    # the completed game is still counted and each failure warns instead of aborting the run.
+    Remove-Item -LiteralPath $BadgeRetryFile, $BadgeRunsFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
+    $script:flowAwake = @(); $script:flowStarts = @(); $script:flowDefer = @()
+    $script:flowWaits = @(); $script:flowGaps = 0; $script:flowStops = 0
+    $script:flowDetect = @(); $script:flowResultMap = @{}
+    $script:flowPicks = @($initialFlowPicks[0])
+    $isoFns = @('Test-DiscordDetectedGame', 'Add-BadgeRun', 'Add-SpoofHistory', 'Remove-BadgeRetry')
+    $isoSaved = @{}
+    foreach ($fn in $isoFns) { $isoSaved[$fn] = (Get-Item -Path "function:$fn").ScriptBlock }
+    try {
+      function Test-DiscordDetectedGame {
+        param([string]$ExePath = '', [string]$GameName = '', [datetime]$StartedAt = [datetime]::MinValue, [string[]]$Lines = $null)
+        throw 'log check exploded'
+      }
+      function Add-BadgeRun { param([string]$AppId, [string]$Name = '', [long]$StartedAtMs = 0, [long]$EndsAtMs = 0, [int]$Seconds = 0, [bool]$Detected = $false, [string]$Evidence = '') throw 'run save exploded' }
+      function Add-SpoofHistory { param([string]$AppId, [string]$Name = '', [string]$Exe = '', [string]$RunId = '') throw 'spoof save exploded' }
+      function Remove-BadgeRetry { param([string]$AppId) throw 'retry clear exploded' }
+      $script:isoSummary = $null
+      $isoOut = @(& { $script:isoSummary = Invoke-BadgeFarmCli -CountText '1' -DurationText '15m' } 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+      Assert-True ($null -ne $script:isoSummary -and $script:isoSummary.Total -eq 1 -and $script:isoSummary.Completed -eq 1 -and $script:isoSummary.Detected -eq 0 -and -not $script:isoSummary.Stopped) 'post-completion log/bookkeeping errors do not block counting a completed game'
+      Assert-True ($isoOut -match 'Discord log check failed' -and $isoOut -match 'save badge run history' -and $isoOut -match 'record spoof history' -and $isoOut -match 'clear retry entry') 'post-completion bookkeeping failures are each warned'
+    } finally {
+      foreach ($fn in $isoFns) { Set-Item -Path "function:$fn" -Value $isoSaved[$fn] }
+    }
+    $script:flowAwakeOk = $true; $script:flowAwakeThrow = $false
 
     Remove-Item -LiteralPath $BadgeRetryFile, $BadgeRunsFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
     $script:flowAwake = @(); $script:flowStarts = @(); $script:flowDefer = @()
@@ -675,18 +796,53 @@ try {
     Remove-Item -LiteralPath $BadgeRetryFile, $BadgeRunsFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
   }
 
+  Write-Host 'CLI validation + exit codes'
+  Assert-Equal (Get-CliValidationError) '' 'no CLI flags is valid (interactive menu)'
+  Assert-Equal (Get-CliValidationError -Stop) '' '-Stop alone is valid'
+  Assert-Equal (Get-CliValidationError -BadgeFarm) '' '-BadgeFarm alone is valid'
+  Assert-Equal (Get-CliValidationError -BadgeFarm -BadgeCount 'all' -Duration '2h') '' '-BadgeFarm with all and 2h is valid'
+  Assert-Equal (Get-CliValidationError -Random -Duration '15m') '' '-Random with duration is valid'
+  Assert-Equal (Get-CliValidationError -Game 'X' -Duration '15m') '' '-Game with duration is valid'
+  Assert-True ((Get-CliValidationError -BadgeFarm -Random) -match 'BadgeFarm') '-BadgeFarm rejects -Random'
+  Assert-True ((Get-CliValidationError -BadgeFarm -Game 'X') -match 'BadgeFarm') '-BadgeFarm rejects -Game'
+  Assert-True ((Get-CliValidationError -BadgeCount '3') -match 'BadgeCount') '-BadgeCount requires -BadgeFarm'
+  Assert-True ((Get-CliValidationError -Random -Game 'X') -match 'either') '-Random rejects -Game'
+  Assert-True ((Get-CliValidationError -BadgeFarm -BadgeCount 'abc') -match 'Invalid game count') '-BadgeFarm validates the count before launch'
+  Assert-True ((Get-CliValidationError -BadgeFarm -Duration '14m') -match '15 minutes') '-BadgeFarm validates the duration before launch'
+  Assert-True ((Get-CliValidationError -Stop -BadgeFarm) -match 'Stop') '-Stop rejects -BadgeFarm'
+  Assert-True ((Get-CliValidationError -Stop -Random) -match 'Stop') '-Stop rejects -Random'
+  Assert-True ((Get-CliValidationError -Stop -Game 'X') -match 'Stop') '-Stop rejects -Game'
+  Assert-True ((Get-CliValidationError -Stop -Duration '15m') -match 'Stop') '-Stop rejects -Duration'
+  Assert-True ((Get-CliValidationError -Stop -BadgeCount '3') -match 'Stop') '-Stop rejects -BadgeCount'
+
+  $okExit = [pscustomobject]@{ Total = 2; Completed = 2; Skipped = 0; Failed = 0; Stopped = $false; Error = '' }
+  Assert-Equal (Get-BadgeFarmExitCode -Summary $okExit) 0 'exit code 0 when every planned game completed'
+  Assert-Equal (Get-BadgeFarmExitCode -Summary @('noise', $okExit)) 0 'exit code ignores non-summary output before the summary'
+  Assert-Equal (Get-BadgeFarmExitCode -Summary $null) 1 'exit code 1 when the CLI returned no summary (preflight/runtime failure)'
+  $exitCases = @(
+    [pscustomobject]@{ Name = 'incomplete'; Total = 2; Completed = 1; Skipped = 0; Failed = 0; Stopped = $false; Error = '' }
+    [pscustomobject]@{ Name = 'skipped'; Total = 2; Completed = 1; Skipped = 1; Failed = 0; Stopped = $false; Error = '' }
+    [pscustomobject]@{ Name = 'failed'; Total = 2; Completed = 1; Skipped = 0; Failed = 1; Stopped = $false; Error = '' }
+    [pscustomobject]@{ Name = 'stopped'; Total = 2; Completed = 0; Skipped = 0; Failed = 0; Stopped = $true; Error = '' }
+    [pscustomobject]@{ Name = 'error'; Total = 1; Completed = 1; Skipped = 0; Failed = 0; Stopped = $false; Error = 'boom' }
+    [pscustomobject]@{ Name = 'empty plan'; Total = 0; Completed = 0; Skipped = 0; Failed = 0; Stopped = $false; Error = '' }
+  )
+  foreach ($c in $exitCases) { Assert-Equal (Get-BadgeFarmExitCode -Summary $c) 1 "exit code 1 for $($c.Name)" }
+
   Write-Host 'Run reconcile'
   $dead = Start-Process cmd.exe -ArgumentList '/c', 'exit' -PassThru -WindowStyle Hidden
   $dead.WaitForExit()
-  function New-FakeRun([string]$RunId, [string]$QuestId, [int]$ProcessId = $dead.Id, [string]$ExeName = 'x.exe', [long]$EndsAtMs = 0) {
+  function New-FakeRun([string]$RunId, [string]$QuestId, [int]$ProcessId = $dead.Id, [string]$ExeName = 'x.exe', [long]$EndsAtMs = 0,
+      [string]$AppId = '', [string]$GameName = 'Test Game', [switch]$DeferSpoofHistory) {
     $stubDir = Join-Path $GamesRoot 'Test Game'
     New-Item -ItemType Directory -Force -Path (Join-Path $stubDir 'win64') | Out-Null
     Set-Content -LiteralPath (Join-Path $stubDir "win64\$ExeName") -Value 'x'
     Set-Content -LiteralPath (Join-Path $stubDir $StubMarker) -Value 'x'
     New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
     Save-Json -Path (Get-RunPath 'active.json') -Object ([pscustomobject]@{
-      RunId = $RunId; Pid = $ProcessId; Game = 'Test Game'; ExePath = (Join-Path $stubDir "win64\$ExeName")
+      RunId = $RunId; Pid = $ProcessId; Game = $GameName; AppId = $AppId; ExePath = (Join-Path $stubDir "win64\$ExeName")
       GameRoot = $stubDir; EndsAtMs = $EndsAtMs; QuestId = $QuestId; QuestName = 'Fake'; QuestApp = 'Test Game'
+      DeferSpoofHistory = [bool]$DeferSpoofHistory
     })
     return $stubDir
   }
@@ -709,6 +865,28 @@ try {
   $stub = New-FakeRun 'run-closed' 'q-fake-closed'
   [void](Get-ActivityState)
   Assert-True (-not ((Get-LocalCompletedQuestIds) -contains 'q-fake-closed')) 'closed window (no done flag) is not completion'
+
+  # Deferred badge runs reconcile spoof history and retry state when a later reconcile
+  # discovers the run finished; stopped runs leave both alone.
+  Remove-Item -LiteralPath $BadgeRetryFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
+  try {
+    [void](Add-BadgeRetry -AppId '9101' -Name 'Deferred Done')
+    $stub = New-FakeRun 'run-defer-done' '' -GameName 'Deferred Done' -AppId '9101' -DeferSpoofHistory
+    Set-Content -LiteralPath (Get-RunPath 'done.flag') -Value 'run-defer-done'
+    [void](Get-ActivityState)
+    Assert-True (@(Read-SpoofHistory | Where-Object { [string]$_.id -eq '9101' }).Count -eq 1) 'completed deferred run adds spoof history on reconcile'
+    Assert-True (@(Read-BadgeRetry | Where-Object { [string]$_.id -eq '9101' }).Count -eq 0) 'completed deferred run clears its retry entry on reconcile'
+    Assert-True (-not (Test-Path -LiteralPath $stub)) 'completed deferred run removes its stub'
+
+    [void](Add-BadgeRetry -AppId '9102' -Name 'Deferred Stopped')
+    $stub = New-FakeRun 'run-defer-stopped' '' -GameName 'Deferred Stopped' -AppId '9102' -DeferSpoofHistory
+    [void](Get-ActivityState)
+    Assert-True (@(Read-SpoofHistory | Where-Object { [string]$_.id -eq '9102' }).Count -eq 0) 'stopped deferred run does not add spoof history'
+    Assert-True (@(Read-BadgeRetry | Where-Object { [string]$_.id -eq '9102' }).Count -eq 1) 'stopped deferred run stays queued for retry'
+    Assert-True (-not (Test-Path -LiteralPath $stub)) 'stopped deferred run still removes its stub'
+  } finally {
+    Remove-Item -LiteralPath $BadgeRetryFile, $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
+  }
 
   # A host still alive past its end ran the full duration: complete it and stop it.
   $live = Start-Process cmd.exe -ArgumentList '/k', 'rem smoke-test fixture' -PassThru -WindowStyle Hidden
@@ -792,6 +970,76 @@ try {
   Assert-True (Test-Path -LiteralPath $realExe) 'run cleanup keeps unmarked folders'
   Remove-Item -LiteralPath $realDir -Recurse -Force
 
+  # Failed stub creation and failed starts clean up partial stubs, markers, flags and the HTA.
+  $realResolveSource = ${function:Resolve-SourceBinary}
+  $realWriteHta = ${function:Write-ActivityHostHta}
+  $realHideWindow = ${function:Hide-ActivityWindow}
+  $hadSleepFn = [bool](Get-Item -Path 'function:Start-Sleep' -ErrorAction SilentlyContinue)
+  $savedSleepFn = if ($hadSleepFn) { (Get-Item -Path 'function:Start-Sleep').ScriptBlock } else { $null }
+  $hadStartProcessFn = [bool](Get-Item -Path 'function:Start-Process' -ErrorAction SilentlyContinue)
+  $savedStartProcessFn = if ($hadStartProcessFn) { (Get-Item -Path 'function:Start-Process').ScriptBlock } else { $null }
+  try {
+    function Start-Sleep { param([int]$Milliseconds = 0, [int]$Seconds = 0) }
+    function Resolve-SourceBinary { throw 'source binary missing' }
+    Assert-Throws { New-ActivityExecutable -DetectablePath 'win64/fail.exe' -GameName 'Copy Fail' -AppId '9301' } 'stub copy failure propagates'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $GamesRoot 'Copy Fail'))) 'failed stub copy removes its partial folder'
+    Set-Item -Path function:Resolve-SourceBinary -Value $realResolveSource
+
+    $startExe = [pscustomobject]@{ name = 'win64/fail.exe' }
+    function Write-ActivityHostHta { throw 'hta write failed' }
+    Assert-Throws { Start-Activity -App ([pscustomobject]@{ id = '9302'; name = 'Start Fail Early' }) -Exe $startExe -DurationSeconds 900 -DeferSpoofHistory } 'failed start propagates'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $GamesRoot 'Start Fail Early'))) 'failed start removes its stub folder'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'active.json'))) 'failed start leaves no active marker'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'activity-host.hta'))) 'failed start leaves no HTA'
+    Set-Item -Path function:Write-ActivityHostHta -Value $realWriteHta
+
+    # Post-launch failure: the process is stopped and the same cleanup runs.
+    function Start-Process {
+      param([string]$FilePath, [string]$WorkingDirectory, $ArgumentList, [string]$WindowStyle, [switch]$PassThru)
+      return [pscustomobject]@{ Id = 999991; HasExited = $false }
+    }
+    function Hide-ActivityWindow { param([int]$ProcessId) throw 'hide failed' }
+    Assert-Throws { Start-Activity -App ([pscustomobject]@{ id = '9303'; name = 'Start Fail Late' }) -Exe $startExe -DurationSeconds 900 -DeferSpoofHistory } 'post-launch failure propagates'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $GamesRoot 'Start Fail Late'))) 'post-launch failure removes its stub folder'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'active.json'))) 'post-launch failure leaves no active marker'
+    Assert-True (-not (Test-Path -LiteralPath (Get-RunPath 'activity-host.hta'))) 'post-launch failure removes the HTA'
+
+    # A successful deferred start persists the flag and leaves spoof history for completion.
+    Remove-Item -LiteralPath $SpoofHistoryFile -Force -ErrorAction SilentlyContinue
+    function Start-Process {
+      param([string]$FilePath, [string]$WorkingDirectory, $ArgumentList, [string]$WindowStyle, [switch]$PassThru)
+      return [pscustomobject]@{ Id = 999993; HasExited = $false }
+    }
+    function Hide-ActivityWindow { param([int]$ProcessId) }
+    $deferRec = Start-Activity -App ([pscustomobject]@{ id = '9304'; name = 'Defer Start' }) -Exe $startExe -DurationSeconds 900 -DeferSpoofHistory
+    Assert-True ($deferRec.DeferSpoofHistory -eq $true) 'Start-Activity returns DeferSpoofHistory'
+    $deferMarker = Read-ActivityMarker
+    Assert-True ($deferMarker -and [bool]$deferMarker.DeferSpoofHistory) 'active marker persists DeferSpoofHistory'
+    Assert-True (@(Read-SpoofHistory | Where-Object { [string]$_.id -eq '9304' }).Count -eq 0) 'deferred start does not write spoof history at launch'
+    [void](Complete-ActivityRun $deferRec)
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $GamesRoot 'Defer Start'))) 'cleanup removes the deferred start stub'
+  } finally {
+    Set-Item -Path function:Resolve-SourceBinary -Value $realResolveSource
+    Set-Item -Path function:Write-ActivityHostHta -Value $realWriteHta
+    Set-Item -Path function:Hide-ActivityWindow -Value $realHideWindow
+    if ($hadStartProcessFn) { Set-Item -Path function:Start-Process -Value $savedStartProcessFn }
+    else { Remove-Item -Path function:Start-Process -Force -ErrorAction SilentlyContinue }
+    if ($hadSleepFn) { Set-Item -Path function:Start-Sleep -Value $savedSleepFn }
+    else { Remove-Item -Path function:Start-Sleep -Force -ErrorAction SilentlyContinue }
+  }
+
+  # A host window that never appears warns after the retry budget instead of failing silently.
+  $hadHideSleepFn = [bool](Get-Item -Path 'function:Start-Sleep' -ErrorAction SilentlyContinue)
+  $savedHideSleepFn = if ($hadHideSleepFn) { (Get-Item -Path 'function:Start-Sleep').ScriptBlock } else { $null }
+  try {
+    function Start-Sleep { param([int]$Milliseconds = 0, [int]$Seconds = 0) }
+    $hideOut = @(& { Hide-ActivityWindow -ProcessId 999994 } 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+    Assert-True ($hideOut -match 'Could not find the activity host window') 'hiding a missing host window warns after retries'
+  } finally {
+    if ($hadHideSleepFn) { Set-Item -Path function:Start-Sleep -Value $savedHideSleepFn }
+    else { Remove-Item -Path function:Start-Sleep -Force -ErrorAction SilentlyContinue }
+  }
+
   # Only folders holding nothing but renamed host binaries are adopted as pre-marker stubs.
   $legacy = Join-Path $GamesRoot 'Legacy Stub'
   New-Item -ItemType Directory -Force -Path (Join-Path $legacy 'win64') | Out-Null
@@ -852,6 +1100,56 @@ try {
   $gapSkip = Wait-WithControls -Until (Get-Date).AddSeconds(10) -Mode Queue -SkipFloorUntil (Get-Date).AddSeconds(-1)
   Assert-Equal $gapSkip 'skip' 'skip after the floor ends the gap wait early'
   Clear-RunFlags
+
+  Write-Host 'CLI subprocess'
+  $hostExe = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
+  function Invoke-CliProbe([string]$ScriptPath, [string[]]$CliArgs) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $hostExe
+    $allArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $CliArgs
+    $psi.Arguments = (($allArgs | ForEach-Object {
+      if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $p.WaitForExit()
+    return [pscustomobject]@{ ExitCode = $p.ExitCode; StdOut = $outTask.Result; StdErr = $errTask.Result }
+  }
+
+  $cliDir = Join-Path $tmp 'cli-probe'
+  New-Item -ItemType Directory -Force -Path $cliDir | Out-Null
+  $cliScript = Join-Path $cliDir 'DiscordGames.ps1'
+  Copy-Item (Join-Path $repo 'DiscordGames.ps1') $cliScript
+
+  $badCli = Invoke-CliProbe $cliScript @('-BadgeFarm', '-Random')
+  $badCliOut = $badCli.StdOut + "`n" + $badCli.StdErr
+  Assert-Equal $badCli.ExitCode 2 'conflicting CLI flags exit 2'
+  Assert-True ($badCliOut -match 'BadgeFarm') 'conflicting CLI flags explain the conflict'
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $cliDir 'data')) -and -not (Test-Path -LiteralPath (Join-Path $cliDir 'Games'))) 'invalid CLI flags create neither data nor Games'
+
+  $badCount = Invoke-CliProbe $cliScript @('-BadgeCount', '3')
+  $badCountOut = $badCount.StdOut + "`n" + $badCount.StdErr
+  Assert-Equal $badCount.ExitCode 2 '-BadgeCount without -BadgeFarm exits 2'
+  Assert-True ($badCountOut -match 'BadgeFarm') '-BadgeCount error names -BadgeFarm'
+
+  $badDur = Invoke-CliProbe $cliScript @('-BadgeFarm', '-Duration', '14m')
+  Assert-Equal $badDur.ExitCode 2 'badge duration below 15m exits 2'
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $cliDir 'data'))) 'badge duration validation runs before the cache or workspace'
+
+  $cliData = Join-Path $cliDir 'data'
+  New-Item -ItemType Directory -Force -Path $cliData | Out-Null
+  New-Item -ItemType File -Force -Path (Join-Path $cliData 'detectable.v2.json') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $cliData 'detectable.v2.json'), '[]')
+  $emptyCli = Invoke-CliProbe $cliScript @('-BadgeFarm', '-Duration', '15m')
+  $emptyOut = $emptyCli.StdOut + "`n" + $emptyCli.StdErr
+  Assert-Equal $emptyCli.ExitCode 1 'empty detectable cache exits 1'
+  Assert-True ($emptyOut -match 'empty') 'empty detectable cache explains why nothing ran'
+  Assert-True (@(Get-ChildItem -LiteralPath (Join-Path $cliDir 'Games') -Force -ErrorAction SilentlyContinue).Count -eq 0) 'empty detectable cache launches no game stub'
 } finally {
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

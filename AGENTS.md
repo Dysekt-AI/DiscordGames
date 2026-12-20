@@ -37,11 +37,13 @@ pwsh -NoProfile -File .\tests\Invoke-SmokeTests.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-SmokeTests.ps1   # 5.1 too
 ```
 
-The tests cover pure logic and run reconciliation. Verify UI changes by launching the
-menu and walking the affected path (conhost and Windows Terminal). Dot-sourcing the
-script loads functions without starting the menu (guard at the top of Main) — keep side
-effects out of the function/param section. The script must stay PowerShell 5.1 compatible
-(no `??`, `?.`, ternary, `&&`).
+The tests cover pure logic, subprocess CLI exit codes, and run reconciliation. Verify UI changes
+by launching the menu and walking the affected path (conhost and Windows Terminal).
+Dot-sourcing the script loads functions without starting the menu (guard at the top of Main) —
+keep side effects out of the function/param section. The script must stay PowerShell 5.1
+compatible (no `??`, `?.`, ternary, `&&`). Prefer `ConvertFrom-JsonText` when loading a JSON
+array: PowerShell 5.1 emits `[ ... ]` as one nested array object when piped, while 7 emits its
+items. `Save-Json` writes atomically (temp file + `File.Replace`, move/copy fallback).
 
 ## File encoding (important)
 
@@ -156,7 +158,8 @@ Start-Process $stubExe -ArgumentList "`"$hta`"" -WindowStyle Minimized -PassThru
 a hidden helper window and touching it freezes the page's timers. `Hide-ActivityWindow`
 finds the real "HTML Application Host Window Class" window instead, applies
 `WS_EX_TOOLWINDOW`, clears `WS_EX_APPWINDOW`, and calls `ShowWindow(h, 7)`
-(`SW_SHOWMINNOACTIVE`). The HTA sets `SHOWINTASKBAR="no"` so the host stays off the taskbar
+(`SW_SHOWMINNOACTIVE`); it retries ten 200 ms polls and warns if the window never appears.
+The HTA sets `SHOWINTASKBAR="no"` so the host stays off the taskbar
 and Alt+Tab. The console is the only visible/controllable window; the page sizes itself with
 `window.resizeTo` (do not add `WINDOWSTATE="minimize"` — it makes the restored size huge).
 
@@ -167,30 +170,59 @@ and Alt+Tab. The console is the only visible/controllable window; the page sizes
   `activity-host.hta`, `done/skip/stop.flag`). The HTA writes `done.flag` (run id) when its
   countdown ends. `Complete-ActivityRun` is the only writer of local completion and is
   idempotent; `Get-ActivityState` reconciles dead runs and completes runs still alive 3 s
-  past their end (`Complete-ElapsedRun`).
+  past their end (`Complete-ElapsedRun`). For a completed run with `DeferSpoofHistory`,
+  `Complete-ActivityRun` also reconciles `Add-SpoofHistory` + `Remove-BadgeRetry` (idempotent,
+  independently best-effort); a stopped deferred run leaves both untouched.
+- `Start-Activity` cleanup: a stub-creation failure removes the partial marked folder in
+  `New-ActivityExecutable`; any later failure in `Start-Activity` stops the partially started
+  process and waits (up to 3 s), clears flags, removes `active.json` and the HTA, removes the
+  stub folder, then rethrows. `active.json` persists `DeferSpoofHistory`.
+- Badge session lock and external stop: `Open-BadgeSession` holds `data\.run\badge.lock`
+  exclusively and assigns a per-run `badge-stop-<id>.flag`; `Get-BadgeSessionId` treats an
+  unlocked lock file as stale, and `Request-BadgeStop` writes the per-run flag. Menu `[3]` and
+  CLI `-Stop` call `Request-BadgeStop` before `Stop-Activity`; Main skips `Remove-StaleStubs`
+  while a badge session is active, and `Start-Activity` rejects non-deferred starts while one is
+  active. `Invoke-BadgeRunGames` checks the stop flag before each game and `Wait-WithControls`
+  checks it during games and gaps; `finally` removes the flag and disposes the lock. An
+  unexpected host exit (`'stopped'`) is recorded as a failed game and must not call global
+  `Stop-Activity`.
 - `Stop-Activity` kills the marker PID, its children, and anything running from a marked stub folder (`$StubMarker`) under `GamesRoot`. Cleanup only deletes marked folders.
 - Queue (`Invoke-QuestRun`): random 30–60 s gaps, `S` skip, `Q`/`Esc`/`Left`/`B` exit; the HTA
   Skip/Exit buttons write flag files polled by `Wait-WithControls` (flags are checked before
   the process-exit check). Skipped / stopped runs are never marked complete. See
   [HOW_IT_WORKS.md](HOW_IT_WORKS.md) for the full lifecycle.
-- Badge farmer (`Invoke-BadgeFarm`, menu `[7]`): `[1]` Start-BadgeRun (default 3, accepts
-  `all`/`*`/`0` = every unused game via `ConvertTo-BadgeGameCount`, 15m–2h per game via
-  `ConvertTo-BadgeDurationSeconds`), `[2]` Set-BadgeCount, `[3]` Show-BadgeDetectionLog,
-  `[4]` Start-BadgeFarmAll (unattended all unused games), `[0]` Back. Keep menu numbers stable.
+- Badge farmer (`Invoke-BadgeFarm`, menu `[7]`): `[1]` Start-BadgeRun (blank count defaults
+  to 3, accepts `all`/`*`/`0` = every unused game via `ConvertTo-BadgeGameCount -DefaultCount 3`,
+  15m–2h per game via `ConvertTo-BadgeDurationSeconds`), `[2]` Set-BadgeCount,
+  `[3]` Show-BadgeDetectionLog, `[4]` Start-BadgeFarmAll (unattended all unused games),
+  `[0]` Back. Keep menu numbers stable.
   `Get-BadgeRunPicks -WantCount` (0 = all) uses single-scan `Get-EligibleDetectableGames` and
   excludes spoof history, quests export, completed quests and Discord detection-log names,
-  except `data\badge-retry.json` entries (skipped/stopped/failed/interrupted games).
+  except `data\badge-retry.json` entries (skipped/stopped/failed/interrupted games). Retry
+  entries are selected first in queue order, then remaining slots are filled with random fresh
+  eligible games; a queued app id also protects its current name from a stale retry display name.
   `Invoke-BadgeRunGames -Picks -Seconds` is the shared unattended loop: `Add-BadgeRetry`
   before each launch, `Start-Activity ... -IsQueue -DeferSpoofHistory`, `S` skip,
   `Q`/Esc/Left/B stop, 30–60 s gaps (S skip-wait after 15 s), continues past per-game
   failures and stops after 5 consecutive failures, `Test-DiscordDetectedGame` 1.5 s after
   completion, `Add-BadgeRun` + `Add-SpoofHistory` + `Remove-BadgeRetry` only on completion,
   `Set-BadgeKeepAwake -On $true` with reset `-On $false` in `finally`, final summary printing.
+  Each post-completion step (log check, run history, spoof history, retry clear) has its own
+  try/catch warning so a bookkeeping failure never blocks counting the completed game.
+  `Set-BadgeKeepAwake` exposes the native `SetThreadExecutionState` result + `LastError`
+  (`Invoke-BadgeKeepAwakeNative`), warns with the Win32 error and returns `$false` on failure
+  or exception; the run warns, continues, and only resets when enabling succeeded.
   `Invoke-BadgeFarmCli` (`-BadgeFarm`, optional `-BadgeCount`, `-Duration` per game) is
-  prompt-free and must not call `Wait-ForUserContinue`; reject `-BadgeCount` without
-  `-BadgeFarm` and `-BadgeFarm` with `-Random`/`-Game`.
+  prompt-free and must not call `Wait-ForUserContinue`. In the CLI blank `-BadgeCount` means
+  all unused (`-DefaultCount 0`), unlike menu `[1]`. `Get-CliValidationError` runs in Main
+  before `Initialize-Workspace`, `Remove-StaleStubs`, UI setup or any detectable-app fetch:
+  invalid/conflicting flags exit `2` without creating `data\` / `Games\`. Main routes the CLI
+  summary through `Get-BadgeFarmExitCode`: `0` only when every planned game completed
+  (`Total > 0`, no skip/fail/stop/error), `1` otherwise / pre-flight / unexpected exception,
+  `2` invalid flags.
 - `Start-Activity -DeferSpoofHistory` skips `Add-SpoofHistory` at launch; normal quest/free
-  runs keep writing it at launch. Badge runs write it only when a game completes.
+  runs keep writing it at launch. Badge runs write it only when a game completes (or on later
+  reconciliation of a completed deferred run).
 
 ## Privacy / safety
 
@@ -255,14 +287,16 @@ before overwriting. Content that doesn't parse or has no quests never clobbers a
 | Concern | Functions |
 |---------|-----------|
 | Menu / keys | `Select-FromMenuOptions` (`-MultiSelect`, `-EscapeOnlyBack`), `Write-HintRow` / `Split-KeyHint` (footer key colors), `Get-MenuAction`, `Get-WaitAction`, `Invoke-InteractiveMenu`, `Confirm-MenuAction` |
-| Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames` |
-| Game binary layout | `New-ActivityExecutable`, `Remove-GameStub`, `Remove-StaleStubs`, `Test-StubFolder`, `Resolve-SourceBinary` |
-| Launch + wait | `Start-Activity` (incl. `-DeferSpoofHistory`), `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta` (`SHOWINTASKBAR="no"`), `Hide-ActivityWindow` (tool window + minimize) |
-| Run state | `Get-ActivityState`, `Complete-ActivityRun`, `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
+| Detectable fetch/cache | `Get-DetectableApps`, `Find-DetectableGames`, `ConvertFrom-JsonText` (5.1/7 JSON array normalization) |
+| State writes | `Save-Json` (atomic temp + replace/fallback) |
+| Game binary layout | `New-ActivityExecutable` (removes partial folder on copy failure), `Remove-GameStub`, `Remove-StaleStubs`, `Test-StubFolder`, `Resolve-SourceBinary` |
+| Launch + wait | `Start-Activity` (incl. `-DeferSpoofHistory`, failure cleanup), `Wait-WithControls`, `Wait-SingleRun`, `Write-ActivityHostHta` (`SHOWINTASKBAR="no"`), `Hide-ActivityWindow` (tool window + minimize, warns after retry budget) |
+| Run state | `Get-ActivityState`, `Complete-ActivityRun` (deferred spoof/retry reconcile), `Complete-ElapsedRun`, `Stop-Activity`, `Test-ActivityBusy` |
+| CLI validation | `Get-CliValidationError` (before workspace/network), `Get-BadgeFarmExitCode` |
 | Flows | `Invoke-QuestPicker`, `Invoke-QuestRun`, `Invoke-FreeActivity`, `Invoke-BadgeFarm`, `Start-BadgeRun`, `Start-BadgeFarmAll`, `Invoke-BadgeRunGames`, `Invoke-BadgeFarmCli` |
 | Quest parse / filter | `Read-QuestsExport`, `ConvertTo-QuestRow`, `Get-PlayableQuests`, `Get-QuestRunSeconds`, `Get-QuestsSummary` / `Get-QuestsStatus` (main-menu ready count + export age) |
 | Quest → game | `Resolve-QuestLaunch` (by the task's app ids; name only without ids), `Get-DetectableIndex`, `Get-QuestLaunchHint`, `Write-QuestLaunchProblem` |
-| Game Variety badge | `Get-BadgeTier`, `Test-BadgeDuration`, `ConvertTo-BadgeGameCount`, `ConvertTo-BadgeDurationSeconds`, `Get-BadgeStatusLine`, `Get-BadgeRequirementRows`, `Get-EligibleDetectableGames`, `Get-RandomDetectableGames`, `Get-BadgeRunPicks`, `Get-BadgePickNameRows`, `Read-BadgeRetry`, `Add-BadgeRetry`, `Remove-BadgeRetry`, `Set-BadgeKeepAwake`, `Read-BadgeMinutesPerGame`, `Get-DiscordLogPaths`, `ConvertFrom-DiscordGameLog`, `Read-DiscordGameLog`, `Get-DiscordDetectedGames`, `Test-DiscordDetectedGame`, `Read-BadgeState`, `Save-BadgeState`, `Read-BadgeRuns`, `Add-BadgeRun`, `Invoke-BadgeFarm`, `Start-BadgeRun`, `Start-BadgeFarmAll`, `Invoke-BadgeRunGames`, `Invoke-BadgeFarmCli`, `Set-BadgeCount`, `Show-BadgeDetectionLog` |
+| Game Variety badge | `Get-BadgeTier`, `Test-BadgeDuration`, `ConvertTo-BadgeGameCount`, `ConvertTo-BadgeDurationSeconds`, `Get-BadgeStatusLine`, `Get-BadgeRequirementRows`, `Get-EligibleDetectableGames`, `Get-RandomDetectableGames`, `Get-BadgeRunPicks`, `Get-BadgePickNameRows`, `Read-BadgeRetry`, `Add-BadgeRetry`, `Remove-BadgeRetry`, `Set-BadgeKeepAwake`, `Invoke-BadgeKeepAwakeNative`, `Read-BadgeMinutesPerGame`, `Get-DiscordLogPaths`, `ConvertFrom-DiscordGameLog`, `Read-DiscordGameLog`, `Get-DiscordDetectedGames`, `Test-DiscordDetectedGame`, `Read-BadgeState`, `Save-BadgeState`, `Read-BadgeRuns`, `Add-BadgeRun`, `Invoke-BadgeFarm`, `Start-BadgeRun`, `Start-BadgeFarmAll`, `Invoke-BadgeRunGames`, `Invoke-BadgeFarmCli`, `Get-CliValidationError`, `Get-BadgeFarmExitCode`, `Set-BadgeCount`, `Show-BadgeDetectionLog` |
 | Local complete store | `Add-LocalCompletedQuest`, `quests.completed.json` |
 | First-run scaffold | `Initialize-Workspace` |
 | Header banner | `New-BannerRows`, `Write-ConsoleRow`, `Format-ConsoleHyperlink` |

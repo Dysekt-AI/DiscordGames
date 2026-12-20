@@ -113,20 +113,26 @@ Discord credits one **unique desktop game** only after roughly **10–15 minutes
 **User Settings → Data & Privacy → Use data to personalize my Discord experience**, keep the
 Discord desktop app running, and allow **hours to 1–2 days** for badge counts to sync server-side.
 
-Menu **[7]** is the badge farmer. **[7] → [1] Start badge run** picks random unused games;
-you can also type `all` for every unused game. **[7] → [4] Farm all unused games (unattended
-overnight)** runs every unused Windows-detectable game with no per-game prompts (it asks only
-minutes per game, default 15m, then confirms once). Each game runs 15+ minutes with 30–60 s
-gaps and Discord's own `renderer_js.log` is checked to confirm the stub was detected. A 100-game
-overnight batch at 15m plus gaps takes about 26.5 hours; leave it running and stop with
-**S** (skip game) or **Q / Esc / Left / B** (stop run) from the console. The console is the
-single visible window — minimize or move it to another monitor and keep it open. During gaps,
-**S** skips the wait after 15 s. Sleep is blocked while the farmer runs; locking the PC is
-fine, and closing the console leaves only the current 15m host finishing on its own.
+Menu **[7]** is the badge farmer. **[7] → [1] Start badge run** picks unused games (blank
+game count defaults to 3; type `all` for every unused game); games queued in
+`data\badge-retry.json` are taken first in queue order, then the remaining slots are filled
+with random fresh unused games. **[7] → [4] Farm all unused games (unattended overnight)**
+runs every unused Windows-detectable game with no per-game prompts (it asks only minutes per
+game, default 15m, then confirms once). Each game runs 15m–2h (15m default) with 30–60 s
+gaps and Discord's own `renderer_js.log` is checked to confirm the stub was detected. A
+100-game overnight batch at 15m plus gaps takes about 26.5 hours; leave it running and stop
+with **S** (skip game) or **Q / Esc / Left / B** (stop run) from the console. The console is
+the single visible window — minimize or move it to another monitor and keep it open. During
+gaps, **S** skips the wait after 15 s. Sleep is blocked while the farmer runs (if Windows
+rejects the request, the run warns and continues); locking the PC is fine, and closing the
+console leaves only the current 15m host finishing on its own.
 
 The next run resumes automatically: finished games are recorded in `data\spoofed-games.json`
 and skipped, names already in Discord's detection log are skipped too, while skipped, stopped,
-failed or interrupted games stay in `data\badge-retry.json` and are retried first.
+failed or interrupted games stay in `data\badge-retry.json` and are retried first. A completed
+run whose bookkeeping finished while the tool was closed is reconciled on the next start
+(stopped runs never add spoof history or clear retry entries), and a failed start cleans up
+its stub, active marker and host file before reporting the error.
 Badge credit/user profile count still syncs server-side — the log check proves Discord saw
 each stub, not the profile number. Use **[7] → Set current badge game count** to save your
 profile count and see tier progress: **Sampler 2 · Dabbler 5 · Enthusiast 10 · Ranger 15 ·
@@ -134,9 +140,13 @@ Explorer 20 · Adventurer 30 · Voyager 40 · Maverick 60 · Polymath 80 · Univ
 Counts 24 → 25 do not change the tier; the next step from Explorer is Adventurer at 30.
 
 For a single run use menu **[2]** → `@random` or `.\DiscordGames.ps1 -Random -Duration 15m`.
-For prompt-free farming from a terminal use `.\DiscordGames.ps1 -BadgeFarm` (up to 3 unused games,
-15m each) or `.\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m`.
+For prompt-free farming from a terminal use `.\DiscordGames.ps1 -BadgeFarm` (blank count
+means all unused games, 15m each), `.\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m`
+(or `-BadgeCount all` for every unused game). `-Duration` accepts 15m through 2h.
 To stop the entire run from a second terminal, use `.\DiscordGames.ps1 -Stop`, including between games.
+Exit codes: `0` all planned games completed; `1` incomplete, stopped, skipped, failed,
+empty detectable list or runtime error; `2` invalid or conflicting flags (rejected before
+any `data\` / `Games\` folder, cleanup or network fetch is touched).
 Games already picked are tracked in `data\spoofed-games.json` — delete that file to reset the
 picker. Games already in Discord's log are skipped by **[7]**; replay a borderline short run by
 searching for that game in menu **[2]**.
@@ -165,8 +175,8 @@ Release downloads already include PowerShell 7 and do not need this step.
 | Scripts / policy errors | Use **`Start Discord Games.cmd`** (bypasses execution policy) |
 | Stuck activity | **[3] Stop** |
 | Badge count didn't move | Set **Data & Privacy → Use data to personalize my Discord experience** ON; play each game 15+ min; wait for server sync (hours to 1–2 days); check **[7] → Check Discord detection log** |
-| Badge farmer says no unused games | Delete `data\spoofed-games.json` to reset the picker, or replay a game from **[2]** (games in `data\badge-retry.json` are retried first) |
-| Overnight farm stopped or PC slept | Keep the console open; sleep is blocked during a badge run. Rerun **[7] → [4]** to resume — completed games are skipped and unfinished ones in `data\badge-retry.json` are retried |
+| Badge farmer says no unused games | Delete `data\spoofed-games.json` to reset the picker, or replay a game from **[2]** (games in `data\badge-retry.json` are retried first, in queue order) |
+| Overnight farm stopped or PC slept | Keep the console open; sleep is blocked during a badge run (if Windows refuses the request, the run warns and continues). Rerun **[7] → [4]** to resume — completed games are skipped and unfinished ones in `data\badge-retry.json` are retried first. Completed deferred runs are reconciled automatically on the next start |
 | Messy `Games\` folder | Stubs are cleaned up after runs when no process is using them; to clear one by hand, delete only folders that contain `.discordgames-stub`, while nothing is running |
 
 ---
@@ -200,6 +210,12 @@ pwsh -File .\DiscordGames.ps1 -Random -Duration 15m
 pwsh -File .\DiscordGames.ps1 -BadgeFarm
 pwsh -File .\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m
 ```
+
+`-BadgeFarm` without `-BadgeCount` runs every unused game; `-BadgeCount N` runs `N` games
+(retry-queued games first); `-Duration` accepts `15m`–`2h` and defaults to `15m`. Exit codes:
+`0` all planned games completed, `1` incomplete/stopped/failed/empty list or runtime error,
+`2` invalid or conflicting flags (rejected before creating `data\` / `Games\` or fetching
+anything).
 
 ---
 
