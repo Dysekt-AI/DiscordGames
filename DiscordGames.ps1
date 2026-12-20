@@ -20,7 +20,7 @@
   CLI:
     -Game / -Duration  start a free activity (prompts for whatever is missing)
     -Random            start a random Windows-detectable game not spoofed before
-    -BadgeFarm         unattended Game Variety farmer (all unused games, or -BadgeCount N)
+    -BadgeFarm         unattended Game Variety farmer (up to 3 by default, or -BadgeCount all/N)
     -Stop              stop the running activity
 
   Badge note:

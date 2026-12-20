@@ -134,7 +134,7 @@ Explorer 20 · Adventurer 30 · Voyager 40 · Maverick 60 · Polymath 80 · Univ
 Counts 24 → 25 do not change the tier; the next step from Explorer is Adventurer at 30.
 
 For a single run use menu **[2]** → `@random` or `.\DiscordGames.ps1 -Random -Duration 15m`.
-For prompt-free farming from a terminal use `.\DiscordGames.ps1 -BadgeFarm` (all unused games,
+For prompt-free farming from a terminal use `.\DiscordGames.ps1 -BadgeFarm` (up to 3 unused games,
 15m each) or `.\DiscordGames.ps1 -BadgeFarm -BadgeCount 25 -Duration 20m`.
 To stop the entire run from a second terminal, use `.\DiscordGames.ps1 -Stop`, including between games.
 Games already picked are tracked in `data\spoofed-games.json` — delete that file to reset the
